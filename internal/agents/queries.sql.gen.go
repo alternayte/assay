@@ -80,6 +80,69 @@ func (q *Queries) ConnectedApps(ctx context.Context, userID string) ([]Connected
 	return items, nil
 }
 
+const contextItems = `-- name: ContextItems :many
+SELECT i.id, i.url, i.part, v.title, v.body,
+       coalesce(ent.key, '')::text AS entity_key, coalesce(ent.type, '')::text AS entity_type
+FROM source_items i
+JOIN source_versions v ON v.id = i.version_id
+LEFT JOIN LATERAL (
+    SELECT coalesce(entity_visible_key(w.id, $1::bigint[]), w.key)::text AS key, w.type
+    FROM entities e
+    JOIN entities w ON w.id = coalesce(e.merged_into, e.id)
+    WHERE e.id = i.entity_id
+      AND EXISTS (SELECT 1 FROM entity_sources s
+                  WHERE s.entity_id = ANY(entity_members(w.id))
+                    AND s.connection_id = ANY($1::bigint[]))
+) ent ON true
+WHERE i.id = ANY($2::bigint[]) AND i.connection_id = ANY($1::bigint[])
+`
+
+type ContextItemsParams struct {
+	Visible []int64
+	Ids     []int64
+}
+
+type ContextItemsRow struct {
+	ID         int64
+	Url        string
+	Part       string
+	Title      string
+	Body       string
+	EntityKey  string
+	EntityType string
+}
+
+// The visible items with the title and the body of their current version,
+// for the Factoree tools. The entity is empty when it has no visible
+// source. A merged entity shows as its winner.
+func (q *Queries) ContextItems(ctx context.Context, arg ContextItemsParams) ([]ContextItemsRow, error) {
+	rows, err := q.db.Query(ctx, contextItems, arg.Visible, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ContextItemsRow
+	for rows.Next() {
+		var i ContextItemsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Url,
+			&i.Part,
+			&i.Title,
+			&i.Body,
+			&i.EntityKey,
+			&i.EntityType,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const newestSigningKey = `-- name: NewestSigningKey :one
 SELECT created_at FROM auth_oauth_keys WHERE retired_at IS NULL ORDER BY created_at DESC LIMIT 1
 `

@@ -145,12 +145,12 @@ func (w *world) scalar(t *testing.T, sql string, args ...any) any {
 	return v
 }
 
-func TestSCN_AGT_001_NineToolsWithAuditRows(t *testing.T) {
+func TestSCN_AGT_001_ElevenToolsWithAuditRows(t *testing.T) {
 	w := start(t)
 	s := connect(t, w, token(t, w.member, "read", "propose"))
 	tools := toolsOf(t, s)
 	want := []string{"search_context", "get_entity", "get_knowledge_page", "get_design_page", "get_item", "trace_relationships", "get_decisions",
-		"get_terms", "propose_finding"}
+		"get_terms", "propose_finding", "factoree_discover", "factoree_fetch"}
 	names := make([]string, 0, len(tools))
 	for n := range tools {
 		names = append(names, n)

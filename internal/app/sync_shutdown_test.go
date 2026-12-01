@@ -12,11 +12,14 @@ import (
 )
 
 // worker starts a worker process and returns its stop function, which
-// waits for the process to end.
-func worker(t *testing.T, dbURL string) func() {
+// waits for the process to end. The opts change its configuration.
+func worker(t *testing.T, dbURL string, opts ...func(*app.Config)) func() {
 	t.Helper()
 	cfg := testConfig(dbURL)
 	cfg.Role = app.RoleWorker
+	for _, o := range opts {
+		o(&cfg)
+	}
 	s, err := app.New(context.Background(), cfg, app.NewLogger(io.Discard, 0), app.Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +70,9 @@ func TestSCN_SYN_013_ShutdownRequeuesRunningSync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Syncs have their own queue, so that model jobs never hold them back.
-	if n := env.Count("SELECT count(*) FROM river_job WHERE kind = 'sync_run' AND queue = 'sync'"); n != 1 {
-		t.Fatalf("%d sync jobs on the sync queue, want 1", n)
+	// Syncs have their own queues, so that model jobs never hold them back.
+	if n := env.Count("SELECT count(*) FROM river_job WHERE kind = 'sync_run' AND queue = 'sync_control'"); n != 1 {
+		t.Fatalf("%d sync jobs on the sync_control queue, want 1", n)
 	}
 
 	stop := worker(t, db)

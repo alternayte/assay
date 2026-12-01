@@ -119,15 +119,18 @@ func (s *Server) newRiver() (*river.Client[pgx.Tx], error) {
 	if s.cfg.Role != RoleWeb {
 		// Syncs, embedding, extraction and design have their own queues, so
 		// that the bulk of one never holds the others back. The sync
-		// workers work run and part jobs: more processes run more parts.
-		// The embed workers work the range jobs of the plan: more
-		// processes embed more ranges at once.
+		// workers work part jobs: more processes run more parts. The
+		// schedule, the splits and the webhook reads have their own sync
+		// queue, so that long parts never hold them back. The embed
+		// workers work the range jobs of the plan: more processes embed
+		// more ranges at once.
 		cfg.Queues = map[string]river.QueueConfig{
-			river.QueueDefault: {MaxWorkers: orDefault(s.cfg.JobWorkers, 10)},
-			syncer.Queue:       {MaxWorkers: orDefault(s.cfg.SyncWorkers, 4)},
-			content.EmbedQueue: {MaxWorkers: orDefault(s.cfg.EmbedWorkers, 4)},
-			extract.Queue:      {MaxWorkers: orDefault(s.cfg.ExtractWorkers, 4)},
-			design.Queue:       {MaxWorkers: orDefault(s.cfg.DesignWorkers, 2)},
+			river.QueueDefault:  {MaxWorkers: orDefault(s.cfg.JobWorkers, 10)},
+			syncer.Queue:        {MaxWorkers: orDefault(s.cfg.SyncWorkers, 4)},
+			syncer.ControlQueue: {MaxWorkers: 4},
+			content.EmbedQueue:  {MaxWorkers: orDefault(s.cfg.EmbedWorkers, 4)},
+			extract.Queue:       {MaxWorkers: orDefault(s.cfg.ExtractWorkers, 4)},
+			design.Queue:        {MaxWorkers: orDefault(s.cfg.DesignWorkers, 2)},
 			// Resolve matches descriptions across connections. Two at once
 			// would make duplicate unnamed entities.
 			resolve.Queue: {MaxWorkers: 1},

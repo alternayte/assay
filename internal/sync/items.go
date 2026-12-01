@@ -32,7 +32,7 @@ const itemsUnique = time.Minute
 
 // InsertOpts keeps one job per set of items and minute.
 func (ItemsArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: Queue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: itemsUnique}}
+	return river.InsertOpts{Queue: ControlQueue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: itemsUnique}}
 }
 
 // ItemsWorker reads the items that webhooks name.

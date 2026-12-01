@@ -115,11 +115,12 @@ A sync or reconcile run splits into parts, one per scope unit: a Confluence spac
 
 The connection setting **Parts at the same time** (`parallelParts`, 1 to 32, 4 by default) sets how many parts of one connection run at once, across all workers. The rate setting of a connection holds across all workers too: each request takes the next free slot in the database. When the source answers with `Retry-After`, every worker waits for that time.
 
-Jobs run on six queues. Each queue has its own workers in each worker process, so that the bulk of one queue never holds the others back.
+Jobs run on seven queues. Each queue has its own workers in each worker process, so that the bulk of one queue never holds the others back.
 
 | Queue | Jobs | Workers |
 |---|---|---|
-| `sync` | Sync and reconcile runs and their parts. Each connection runs one sync at a time. More worker processes run more parts at once. | `ASSAY_SYNC_WORKERS`, 4 by default |
+| `sync` | The parts of sync and reconcile runs. Each connection runs one sync at a time. More worker processes run more parts at once. | `ASSAY_SYNC_WORKERS`, 4 by default |
+| `sync_control` | The sync schedule, the split of each run into parts, and the webhook reads. A part can run for hours, so these jobs never wait behind the parts. | Always 4. |
 | `embed` | Embedding of new chunks. A plan job splits the pending chunks into ranges of 64, and each range job embeds one range. More worker processes embed more ranges at once. | `ASSAY_EMBED_WORKERS`, 4 by default |
 | `extract` | Extraction. Extraction for an answer or a page runs before the jobs of an admin extraction. | `ASSAY_EXTRACT_WORKERS`, 4 by default |
 | `design` | Design page builds and section regeneration. | `ASSAY_DESIGN_WORKERS`, 2 by default |

@@ -107,6 +107,23 @@ SELECT pg_advisory_xact_lock(hashtextextended('assay.sync_parts', @connection_id
 SELECT count(*) FROM sync_parts p JOIN sync_runs r ON r.id = p.run_id
 WHERE r.connection_id = @connection_id AND p.status = 'running' AND NOT (p.run_id = @run_id AND p.part = @part);
 
+-- name: OtherConnectionWaits :one
+-- Another active connection has a queued part of an unfinished run and runs
+-- fewer parts than @running and than its own parallel_parts.
+SELECT EXISTS (
+    SELECT 1 FROM (
+        SELECT r.connection_id,
+            count(*) FILTER (WHERE p.status = 'running') AS running,
+            count(*) FILTER (WHERE p.status = 'queued') AS queued
+        FROM sync_parts p JOIN sync_runs r ON r.id = p.run_id
+        WHERE p.status IN ('queued', 'running') AND r.status IN ('queued', 'running')
+            AND r.connection_id <> @connection_id::bigint
+        GROUP BY r.connection_id
+    ) s JOIN connections c ON c.id = s.connection_id
+    WHERE c.status = 'active' AND s.queued > 0
+        AND s.running < @running::bigint AND s.running < c.parallel_parts
+);
+
 -- name: StartPart :execrows
 -- A running part starts again when its job runs again after a crash.
 UPDATE sync_parts SET status = 'running', host = @host, started_at = @now

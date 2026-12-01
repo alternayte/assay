@@ -36,6 +36,8 @@ type Page struct {
 	Updated time.Time
 	Version int
 	Body    string // storage format
+	// Restricted gives the page a read restriction to one group.
+	Restricted bool
 }
 
 // Comment is a Jira comment.
@@ -80,7 +82,9 @@ type Issue struct {
 	Created     time.Time
 	Updated     time.Time
 	Description string // wiki markup
-	Comments    []Comment
+	// Security is the name of the security level of the issue, or "".
+	Security string
+	Comments []Comment
 	// History is the changelog, oldest first.
 	History []Change
 }
@@ -121,7 +125,10 @@ type Sources struct {
 	faults      map[string]*Fault
 	hits        []Hit
 	tokens      map[string]bool
-	now         func() time.Time
+	// appTokens are the installation tokens of the fake GitHub App with
+	// their expiry.
+	appTokens map[string]time.Time
+	now       func() time.Time
 	// catalog holds the Backstage catalog entities by ref.
 	catalog      map[string]map[string]any
 	catalogOrder []string
@@ -149,7 +156,7 @@ type Sources struct {
 // NewSources loads the Acme corpus.
 func NewSources() *Sources {
 	s := &Sources{users: map[string]string{}, pages: map[string]*Page{}, attachments: map[string]*Attachment{}, issues: map[string]*Issue{}, repos: map[string]*Repo{},
-		faults: map[string]*Fault{}, tokens: map[string]bool{SourceToken: true}, now: time.Now, catalog: map[string]map[string]any{},
+		faults: map[string]*Fault{}, tokens: map[string]bool{SourceToken: true}, appTokens: map[string]time.Time{}, now: time.Now, catalog: map[string]map[string]any{},
 		hidden: map[string]bool{}, adf: map[string]*recordedADF{},
 		web: map[string]*WebPage{}, offsite: DefaultOffsite}
 	s.loadCatalog()
@@ -321,7 +328,9 @@ func (s *Sources) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	authorized := s.tokens[tok]
+	_, installation := s.installationToken(tok)
+	appHost := strings.HasPrefix(r.URL.Path, "/github/") || strings.HasPrefix(r.URL.Path, "/ghes/")
+	authorized := s.tokens[tok] || (installation && appHost)
 	s.mu.Unlock()
 	if r.URL.Path == "/manifest.json" && r.Method == http.MethodGet {
 		s.serveManifest(w, r)
@@ -329,6 +338,11 @@ func (s *Sources) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == CloudSitePath+"/_edge/tenant_info" && r.Method == http.MethodGet {
 		tenantInfo(w)
+		return
+	}
+	// The installation token URL of the GitHub App is the one POST route.
+	if id, ok := githubTokenPath(r.URL.Path); ok {
+		s.githubAppToken(w, r, id)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -450,6 +464,25 @@ func (s *Sources) Page(id string) (Page, bool) {
 		return Page{}, false
 	}
 	return *p, true
+}
+
+// RestrictPage sets or removes the read restriction of a page. A
+// restriction is no edit: the version and the update time stay.
+func (s *Sources) RestrictPage(id string, restricted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.pages[id]; ok {
+		p.Restricted = restricted
+	}
+}
+
+// SecureIssue sets the security level of an issue without an edit.
+func (s *Sources) SecureIssue(key, level string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if is, ok := s.issues[key]; ok {
+		is.Security = level
+	}
 }
 
 // DeletePage removes a page.

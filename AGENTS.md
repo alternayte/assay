@@ -31,7 +31,7 @@ People use the web app, and AI agents use MCP and REST with the permissions of t
 - Every scenario test name carries its scenario ID: TestSCN_AREA_NNN_words in Go, "SCN-AREA-NNN words" in Playwright.
 - Integration tests get a fresh migrated database from testkit.DB or testkit.Start.
 - Model calls use OpenAI-compatible HTTP and the OpenRouter Decisions API. No AI framework. Tests call only the fake endpoint.
-- Connectors are read-only. The connector HTTP client sends only GET and HEAD. The only exception is the token POST to the Entra token URL in `internal/connectors/entra`.
+- Connectors are read-only. The connector HTTP client sends only GET and HEAD. The only exceptions are the token POST to the Entra token URL in `internal/connectors/entra` and the installation token POST to the GitHub App token URL in `internal/connectors/github`.
 - The repository is public. Code, fixtures, tests and commit messages use only the synthetic Acme corpus.
 - Dependencies are pinned and use MIT-compatible licences only.
 - All UI copy lives in `web/src/copy/en.json` and follows ASD-STE100.
@@ -52,6 +52,7 @@ People use the web app, and AI agents use MCP and REST with the permissions of t
 - claim: a subject, a predicate and an object, backed by evidence rows.
 - evidence: a link from a claim to a passage quote. It is current or stale.
 - tombstone: the delete of an item that no longer exists in its source.
+- restricted item: a source item that the source restricts below the scope of its connection, such as a Confluence page with a read restriction or a Jira issue with a security level. Assay skips it with the reason restricted. Avoid: private item, secured item.
 - part: one scope unit of a sync run, with its own job and cursor. Avoid: shard, partition.
 - decision: a typed model call that returns probabilities, not text.
 - band: the confidence level of a decision, calibrated from reviewer outcomes.

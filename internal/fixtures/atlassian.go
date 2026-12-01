@@ -137,6 +137,7 @@ func (s *Sources) confluence(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"results": res, "start": start, "limit": limit, "size": len(res)})
 	case p == "/rest/api/content/search":
 		s.searchPages(w, r, false)
+	case s.restrictionRoute(w, p, false):
 	case strings.HasPrefix(p, "/download/attachments/"):
 		s.download(w, r, p, false)
 	case strings.HasPrefix(p, "/rest/api/content/att"):
@@ -153,10 +154,61 @@ func (s *Sources) confluence(w http.ResponseWriter, r *http.Request) {
 			pageNotFound(w)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.pageJSON(pg, false))
+		writeJSON(w, http.StatusOK, s.expandPage(s.pageJSON(pg, false), pg, r.URL.Query().Get("expand"), false))
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// restrictionsJSON is the read restriction of a page as REST v1 shows it.
+func restrictionsJSON(pg *Page) map[string]any {
+	groups := []map[string]any{}
+	if pg.Restricted {
+		groups = append(groups, map[string]any{"type": "group", "name": "acme-leadership"})
+	}
+	return map[string]any{
+		"user":  map[string]any{"results": []any{}, "size": 0, "start": 0, "limit": 200},
+		"group": map[string]any{"results": groups, "size": len(groups), "start": 0, "limit": 200},
+	}
+}
+
+// restrictionRoute answers GET <content>/<id>/restriction/byOperation/read.
+// It reports false for another path. The lock is held.
+func (s *Sources) restrictionRoute(w http.ResponseWriter, p string, cloud bool) bool {
+	rest, ok := strings.CutPrefix(p, "/rest/api/content/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/restriction/byOperation/read")
+	if !ok {
+		return false
+	}
+	pg, found := s.pages[id]
+	if cloud {
+		pg, found = s.cloudPage(id)
+	}
+	if !found {
+		pageNotFound(w)
+		return true
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"operation": "read", "restrictions": restrictionsJSON(pg)})
+	return true
+}
+
+// expandPage adds the ancestors and the read restriction of a page to a
+// listing result when the expansion asks for them. The lock is held.
+func (s *Sources) expandPage(out map[string]any, pg *Page, expand string, cloud bool) map[string]any {
+	if strings.Contains(expand, "ancestors") {
+		anc := []map[string]any{}
+		for _, a := range s.ancestors(pg) {
+			anc = append(anc, map[string]any{"id": pageID(a.ID, cloud), "type": "page", "title": a.Title})
+		}
+		out["ancestors"] = anc
+	}
+	if strings.Contains(expand, "restrictions.read") {
+		out["restrictions"] = map[string]any{"read": map[string]any{"operation": "read", "restrictions": restrictionsJSON(pg)}}
+	}
+	return out
 }
 
 func pageNotFound(w http.ResponseWriter) {
@@ -201,11 +253,11 @@ func (s *Sources) searchPages(w http.ResponseWriter, r *http.Request, cloud bool
 	res := []map[string]any{}
 	for _, pg := range window(all, start, limit) {
 		if whole {
-			res = append(res, s.pageJSON(pg, cloud))
+			res = append(res, s.expandPage(s.pageJSON(pg, cloud), pg, expand, cloud))
 			continue
 		}
-		res = append(res, map[string]any{"id": pageID(pg.ID, cloud), "type": "page", "status": "current", "title": pg.Title,
-			"version": map[string]any{"number": pg.Version, "when": pg.Updated.Format(confluenceTime)}})
+		res = append(res, s.expandPage(map[string]any{"id": pageID(pg.ID, cloud), "type": "page", "status": "current", "title": pg.Title,
+			"version": map[string]any{"number": pg.Version, "when": pg.Updated.Format(confluenceTime)}}, pg, expand, cloud))
 	}
 	links := map[string]any{"base": "http://ignored.acme.test/confluence", "context": "/confluence"}
 	if cloud {
@@ -267,6 +319,7 @@ var (
 	jqlProjectIn = regexp.MustCompile(`(?i)\bproject\s+in\s*\(([^)]*)\)`)
 	jqlProjectEq = regexp.MustCompile(`(?i)\bproject\s*=\s*("[^"]*"|[\w-]+)`)
 	jqlUpdated   = regexp.MustCompile(`(?i)\bupdated\s*>=\s*"([^"]+)"`)
+	jqlNoLevel   = regexp.MustCompile(`(?i)\blevel\s+is\s+empty\b`)
 	jqlOrder     = regexp.MustCompile(`(?i)\border\s+by\s+(updated|key)(\s+(asc|desc))?\s*$`)
 )
 
@@ -290,11 +343,16 @@ func (s *Sources) jqlFilter(jql string) (func(*Issue) bool, bool) {
 		since = t
 	}
 	rest = jqlUpdated.ReplaceAllString(rest, "")
+	noLevel := jqlNoLevel.MatchString(rest)
+	rest = jqlNoLevel.ReplaceAllString(rest, "")
 	if cqlRest.ReplaceAllString(rest, "") != "" {
 		return nil, false
 	}
 	return func(is *Issue) bool {
 		if projects != nil && !slices.Contains(projects, is.Project) {
+			return false
+		}
+		if noLevel && is.Security != "" {
 			return false
 		}
 		return !is.Updated.Truncate(time.Minute).Before(since)
@@ -518,7 +576,10 @@ func (s *Sources) issue(w http.ResponseWriter, r *http.Request, key string, clou
 		"components": named(is.Components), "fixVersions": named(is.FixVersions),
 		"duedate": nil, "issuelinks": links,
 		"created": is.Created.Format(jiraTime), "updated": is.Updated.Format(jiraTime),
-		epicField: nil,
+		epicField: nil, "security": nil,
+	}
+	if is.Security != "" {
+		fields["security"] = map[string]any{"id": "10100", "name": is.Security, "description": "Only the members of the level."}
 	}
 	if is.Due != "" {
 		fields["duedate"] = is.Due

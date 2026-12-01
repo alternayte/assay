@@ -13,11 +13,26 @@ Each connection has an owner and zero or more groups. The visible set of a user 
 
 The leak suite of the build plants a canary word in a restricted space and checks every REST route, every MCP tool and every screen as a member: no response holds the canary.
 
+## Item permissions
+
+Visibility is per connection, not per item. Within a connection, every member of the shared groups sees every item that Assay stores. Give each connection a token that reads only what its groups may see.
+
+Assay does not store a restricted item, so no user sees it, the owner included:
+
+- A Confluence page with a read restriction on the page or on one of its ancestors, and the attachments of that page. The restrictions API does not return inherited restrictions, so Assay reads each ancestor.
+- A Jira issue with a security level.
+
+A sync that reads a stored item that became restricted deletes it at once. A restriction added without an edit deletes the item at the next reconciliation, because the reconciliation does not list restricted items. Assay does not read other item permissions, such as Jira permission schemes or repository access on GitHub, GitLab, Bitbucket and Azure DevOps. The token controls them.
+
+The leak suite plants a canary in a restricted page, in a child of that page and in an issue with a security level. No route or MCP tool returns it to any user.
+
 ## Sources
 
 Connectors are read-only. They send only GET and HEAD requests to the host of the connection and follow no redirect to another host. A 401 or 403 from a source pauses the connection and hides its content at once.
 
-The Entra ID directory sync has one exception. Microsoft Graph has no token flow over GET, so a separate token client sends one POST with the client credentials to the token URL of the tenant. That client sends only POST and only to that exact URL. The Graph reads use the GET-only connector client.
+The Entra ID token client is the first exception, for the directory sync and for Teams connections. Microsoft Graph has no token flow over GET, so a separate token client sends one POST with the client credentials to the token URL of the tenant. That client sends only POST and only to that exact URL. The Graph reads use the GET-only connector client.
+
+A GitHub connection that reads as a GitHub App installation is the second exception. GitHub gives an installation token only for a POST. A separate token client sends one POST with the RS256 JWT of the app to `<base URL>/app/installations/<installation ID>/access_tokens`. That client sends only POST and only to that exact URL. It gets a new token 5 minutes before the old token expires. The repository reads use the GET-only connector client with the installation token. A refusal of the token URL pauses the connection.
 
 Source text is data, not instructions. Model prompts mark it as data, MCP outputs put it only in `excerpt` and `quote` fields with a notice, and the UI renders it without scripts.
 
@@ -40,7 +55,7 @@ Source text is data, not instructions. Model prompts mark it as data, MCP output
 
 ## Secrets and tokens
 
-- Source tokens, model keys, the SMTP password and the OIDC client secret are encrypted with `ASSAY_SECRET_KEY` (AES-GCM). Routes never return them.
+- Source tokens, GitHub App private keys, model keys, the SMTP password and the OIDC client secret are encrypted with `ASSAY_SECRET_KEY` (AES-GCM). Routes never return them.
 - Access tokens, invite links and reset links are stored as SHA-256 hashes and show once. Access tokens expire after 90 days by default and after 365 days at most.
 - Deactivation of a user ends their sessions and tokens at once.
 - Sign-in has rate limits per address and per IP.

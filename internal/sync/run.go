@@ -575,8 +575,9 @@ func (s *Service) RunPart(ctx context.Context, runID int64, key string) error {
 }
 
 // startPart marks a part as running when fewer than parallel_parts parts
-// of the connection run, across all processes. It reports false when the
-// cap holds the part back. River has no concurrency limit per key, so an
+// of the connection run, across all processes, and no other connection
+// waits with fewer running parts. It reports false when the cap or another
+// connection holds the part back. River has no concurrency limit per key, so an
 // advisory lock on the connection serializes the count and the start.
 func (s *Service) startPart(ctx context.Context, conn Connection, runID int64, key string) (bool, error) {
 	host, _ := os.Hostname()
@@ -593,6 +594,20 @@ func (s *Service) startPart(ctx context.Context, conn Connection, runID int64, k
 		if n >= int64(max(1, conn.ParallelParts)) {
 			started = false
 			return nil
+		}
+		// The connections share the part slots. A connection that already
+		// runs a part leaves the next slot to a connection that waits with
+		// fewer running parts. Each connection keeps one part running, so
+		// no connection waits for ever.
+		if n > 0 {
+			waits, err := q.OtherConnectionWaits(ctx, OtherConnectionWaitsParams{ConnectionID: conn.ID, Running: n})
+			if err != nil {
+				return err
+			}
+			if waits {
+				started = false
+				return nil
+			}
 		}
 		rows, err := q.StartPart(ctx, StartPartParams{Host: host, Now: ptr(s.now()), RunID: runID, Part: key})
 		if err != nil {

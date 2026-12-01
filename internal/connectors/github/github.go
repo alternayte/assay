@@ -1,6 +1,7 @@
 // Package github reads repositories on GitHub and GitHub Enterprise Server
-// through REST v3 with a personal access token: the files, and inside the
-// history window the merged pull requests and the issues. The base URL is
+// through REST v3 with a personal access token or as a GitHub App
+// installation: the files, and inside the history window the merged pull
+// requests and the issues. The base URL is
 // https://api.github.com for GitHub and https://<host>/api/v3 for
 // Enterprise Server.
 package github
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,11 +31,16 @@ type Scope struct {
 type Host struct {
 	c   *connectors.Client
 	web string // host of the repository browse URLs
+	// installation is true when the client reads with the installation
+	// token of a GitHub App, which cannot call /user or /user/repos.
+	installation bool
 }
 
 // New returns a connector. scope is the JSON scope of the connection, and
-// hist selects the history that it reads besides the files.
-func New(c *connectors.Client, scope json.RawMessage, g tree.Globs, limits connectors.Limits, hist connectors.History) (*Connector, error) {
+// hist selects the history that it reads besides the files. installation
+// is true when c reads with the installation token of a GitHub App, see
+// AppTokenSource.
+func New(c *connectors.Client, scope json.RawMessage, g tree.Globs, limits connectors.Limits, hist connectors.History, installation bool) (*Connector, error) {
 	var s Scope
 	if len(scope) > 0 {
 		if err := json.Unmarshal(scope, &s); err != nil {
@@ -44,17 +51,24 @@ func New(c *connectors.Client, scope json.RawMessage, g tree.Globs, limits conne
 	if web == "api.github.com" {
 		web = "github.com"
 	}
-	h := &Host{c: c, web: web}
+	h := &Host{c: c, web: web, installation: installation}
 	t := tree.New(h, s.Repositories, g, limits)
 	t.LastChange = hist.ReadsLastChange()
 	return &Connector{Connector: t, h: h, repos: s.Repositories, hist: hist}, nil
 }
 
 type repoJSON struct {
-	FullName      string `json:"full_name"`
-	Name          string `json:"name"`
-	DefaultBranch string `json:"default_branch"`
-	HTMLURL       string `json:"html_url"`
+	FullName      string   `json:"full_name"`
+	Name          string   `json:"name"`
+	DefaultBranch string   `json:"default_branch"`
+	HTMLURL       string   `json:"html_url"`
+	Owner         userJSON `json:"owner"`
+}
+
+// installationRepos is the answer of GET /installation/repositories.
+type installationRepos struct {
+	TotalCount   int        `json:"total_count"`
+	Repositories []repoJSON `json:"repositories"`
 }
 
 func (h *Host) repo(r repoJSON) tree.Repo {
@@ -67,8 +81,19 @@ func (h *Host) Provider() string { return "github" }
 // WebHost is the host of the browse URLs.
 func (h *Host) WebHost() string { return h.web }
 
-// User returns the login of the token.
+// User returns the login of the token, or for an app installation the
+// account that the app is installed on.
 func (h *Host) User(ctx context.Context) (string, error) {
+	if h.installation {
+		var rs installationRepos
+		if err := h.c.GetJSON(ctx, "/installation/repositories", url.Values{"per_page": {"1"}}, &rs); err != nil {
+			return "", err
+		}
+		if len(rs.Repositories) == 0 {
+			return "", errors.New("github: the app installation has access to no repository")
+		}
+		return rs.Repositories[0].Owner.Login, nil
+	}
 	var u struct {
 		Login string `json:"login"`
 		Name  string `json:"name"`
@@ -82,10 +107,27 @@ func (h *Host) User(ctx context.Context) (string, error) {
 	return u.Login, nil
 }
 
-// Repos lists the repositories of the token user.
+// Repos lists the repositories of the token user, or the repositories of
+// the app installation.
 func (h *Host) Repos(ctx context.Context) ([]tree.Repo, error) {
 	const per = 100
 	var out []tree.Repo
+	if h.installation {
+		for page := 1; ; page++ {
+			var rs installationRepos
+			q := url.Values{"per_page": {strconv.Itoa(per)}, "page": {strconv.Itoa(page)}}
+			if err := h.c.GetJSON(ctx, "/installation/repositories", q, &rs); err != nil {
+				return nil, err
+			}
+			for _, r := range rs.Repositories {
+				out = append(out, h.repo(r))
+			}
+			if len(rs.Repositories) < per || len(out) >= rs.TotalCount {
+				slices.SortFunc(out, func(a, b tree.Repo) int { return strings.Compare(strings.ToLower(a.ID), strings.ToLower(b.ID)) })
+				return out, nil
+			}
+		}
+	}
 	for page := 1; ; page++ {
 		var rs []repoJSON
 		q := url.Values{"per_page": {strconv.Itoa(per)}, "page": {strconv.Itoa(page)}, "sort": {"full_name"}}

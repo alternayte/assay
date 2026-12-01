@@ -91,6 +91,14 @@ func (k *Connector) changedAttachments(ctx context.Context, part connectors.Part
 		}
 		t, _ := time.Parse(time.RFC3339, a.Version.When)
 		r := connectors.Ref{ID: attachmentPrefix + a.ID, Updated: t, Version: revision(a.Version.Number)}
+		restricted, err := k.pageRestricted(ctx, a.Container.ID)
+		if err != nil {
+			return err
+		}
+		if restricted {
+			r.Skip = "restricted"
+			return fn(r)
+		}
 		if k.rules.MaxAttachmentBytes > 0 && a.Extensions.FileSize > int64(k.rules.MaxAttachmentBytes) {
 			r.Skip = "too_large"
 		}
@@ -187,6 +195,12 @@ func (k *Connector) fetchAttachment(ctx context.Context, id string) (*content.It
 		// that the settings read. Any other attachment is not read, and a
 		// stored version goes.
 		return nil, connectors.ErrNotFound
+	}
+	// An attachment has the read restriction of its page.
+	if restricted, err := k.pageRestricted(ctx, a.Container.ID); err != nil {
+		return nil, err
+	} else if restricted {
+		return nil, &connectors.SkipError{Reason: "restricted"}
 	}
 	if k.rules.MaxAttachmentBytes > 0 && a.Extensions.FileSize > int64(k.rules.MaxAttachmentBytes) {
 		return nil, &connectors.SkipError{Reason: "too_large"}

@@ -301,6 +301,7 @@ func (s *Sources) confluenceCloud(w http.ResponseWriter, r *http.Request, p stri
 		writeJSON(w, http.StatusOK, s.confluencePerson(name))
 	case p == "/rest/api/content/search":
 		s.searchPages(w, r, true)
+	case s.restrictionRoute(w, p, true):
 	case strings.HasPrefix(p, "/download/attachments/"):
 		s.download(w, r, p, true)
 	case strings.HasPrefix(p, "/api/v2/attachments/"):

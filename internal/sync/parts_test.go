@@ -262,3 +262,66 @@ func TestSCN_SYN_020_ParallelPartsCapHoldsAcrossProcesses(t *testing.T) {
 		t.Fatalf("parts %+v, want OPS succeeded", p)
 	}
 }
+
+func TestSCN_SYN_033_ConnectionsShareThePartSlots(t *testing.T) {
+	env := testkit.Start(t)
+	admin := env.Setup("owner@acme.test")
+	src, base := testkit.FakeSources(t)
+	src.Bulk("OPS", 3)
+	wiki := testkit.CreateConnection(t, admin, testkit.Connection{Name: "acme-wiki", Kind: "confluence", BaseURL: base,
+		Scope: map[string]any{"spaces": []string{"ENG", "OPS"}}})
+	research := testkit.CreateConnection(t, admin, testkit.Connection{Name: "acme-research", Kind: "confluence", BaseURL: base,
+		Scope: map[string]any{"spaces": []string{"RST"}}})
+	ctx := context.Background()
+	svc := env.Server.Sync()
+	split := func(conn int64) int64 {
+		run, err := svc.Queue(ctx, conn, "sync", "manual")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Split(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	wikiRun, researchRun := split(wiki), split(research)
+	// The part ENG of acme-wiki runs on another worker process.
+	if _, err := env.Server.Pool().Exec(ctx, "UPDATE sync_parts SET status = 'running', host = 'worker-2', started_at = now() WHERE run_id = $1 AND part = 'ENG'",
+		wikiRun); err != nil {
+		t.Fatal(err)
+	}
+
+	// acme-research waits with no running part, so the second part of
+	// acme-wiki leaves it the slot, although the cap of acme-wiki is 4.
+	mark := len(src.Hits())
+	err := svc.RunPart(ctx, wikiRun, "OPS")
+	var snooze *river.JobSnoozeError
+	if !errors.As(err, &snooze) {
+		t.Fatalf("a second part while another connection waits: %v, want a snooze", err)
+	}
+	if n := len(src.Hits()) - mark; n != 0 {
+		t.Fatalf("the held part sent %d requests", n)
+	}
+
+	// A paused connection does not wait for a slot.
+	if _, err := env.Server.Pool().Exec(ctx, "UPDATE connections SET status = 'paused' WHERE id = $1", research); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunPart(ctx, wikiRun, "OPS"); err != nil {
+		t.Fatalf("a second part while the other connection is paused: %v", err)
+	}
+	if p := partRows(t, env, wikiRun); p[1].Part != "OPS" || p[1].Status != "succeeded" || p[1].Created != 3 {
+		t.Fatalf("parts %+v, want OPS succeeded", p)
+	}
+	if _, err := env.Server.Pool().Exec(ctx, "UPDATE connections SET status = 'active' WHERE id = $1", research); err != nil {
+		t.Fatal(err)
+	}
+
+	// The waiting connection takes its slot.
+	if err := svc.RunPart(ctx, researchRun, "RST"); err != nil {
+		t.Fatal(err)
+	}
+	if p := partRows(t, env, researchRun); p[0].Status != "succeeded" {
+		t.Fatalf("parts %+v, want RST succeeded", p)
+	}
+}

@@ -156,6 +156,9 @@ type Service struct {
 	BaseURL string
 
 	hooks hookLimiter
+	// appTokens caches the installation tokens of GitHub App connections
+	// across the parts of a run.
+	appTokens github.AppTokens
 }
 
 func (s *Service) now() time.Time {
@@ -227,6 +230,20 @@ func (s *Service) open(ctx context.Context, src source) (connectors.Connector, e
 		}
 		opts.Authorization = ""
 	}
+	// The secret of a GitHub App connection is the private key of the app.
+	// Each request carries a cached installation token.
+	app, installation, err := github.ParseApp(src.Options)
+	if src.Kind == "github" && err != nil {
+		return nil, err
+	}
+	installation = installation && src.Kind == "github"
+	if installation {
+		ts, err := s.appTokens.Source(s.Outbound, src.BaseURL, app, src.Token)
+		if err != nil {
+			return nil, err
+		}
+		opts.Authorize, opts.Authorization = ts.Authorization, ""
+	}
 	c, err := connectors.NewClient(s.Outbound, opts)
 	if err != nil {
 		return nil, err
@@ -266,7 +283,7 @@ func (s *Service) open(ctx context.Context, src source) (connectors.Connector, e
 	}
 	switch src.Kind {
 	case "github":
-		return github.New(c, src.Scope, globs, limits, hist)
+		return github.New(c, src.Scope, globs, limits, hist, installation)
 	case "azdo":
 		return azdo.New(c, src.Scope, src.Options, globs, limits, hist)
 	case "gitlab":
@@ -326,7 +343,10 @@ func (s *Service) sourceOf(ctx context.Context, c Connection) (source, error) {
 func sourceError(err error) string {
 	var se *connectors.StatusError
 	var skip *connectors.SkipError
+	var refused *github.AppRefusedError
 	switch {
+	case errors.As(err, &refused):
+		return "GitHub refused the app credentials (" + refused.Msg + "). Check the client ID, the installation ID and the private key of the GitHub App."
 	case errors.Is(err, connectors.ErrUnauthorized) && errors.As(err, &se):
 		return fmt.Sprintf("The source refused the token with status %d for %s. Check the token and its permissions.", se.Status, se.Path)
 	case errors.Is(err, connectors.ErrNotFound):

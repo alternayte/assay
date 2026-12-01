@@ -1934,7 +1934,7 @@ function RunsSheet({ c }: { c: Connection }) {
             </thead>
             <tbody>
               {runs.data.map((r) => (
-                <tr key={r.id} data-testid="run-row">
+                <tr key={r.id} data-testid="run-row" data-run-id={r.id}>
                   <Td>
                     <div className="font-medium">{t(`connections.run.${r.kind}` as CopyKey)}</div>
                     <div className="font-mono text-xs text-ink-muted">

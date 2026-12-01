@@ -43,23 +43,28 @@ test("SCN-SYN-003 sync now and reconcile now add two runs and update the permiss
   // The schedule can queue runs of its own. Wait until none is open.
   const idle = async () =>
     expect(runs.filter({ hasText: /Queued|Running/ })).toHaveCount(0, { timeout: 30_000 });
+  const runID = async (row: typeof runs) =>
+    Number((await row.getAttribute("data-run-id", { timeout: 1_000 }).catch(() => null)) ?? 0);
+  // The list shows the newest runs first and only the last ones, so the
+  // test follows run IDs, not the number of rows.
+  await expect(runs.first().or(page.getByText("No run yet."))).toBeVisible();
   await idle();
-  const before = await manual.count();
+  const before = (await runs.count()) > 0 ? await runID(runs.first()) : 0;
 
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByText("The run is in the queue.")).toBeVisible();
-  // The list can still be idle before the new run shows in it.
-  await expect(manual).toHaveCount(before + 1, { timeout: 30_000 });
-  await idle();
   const sync = manual.filter({ hasText: "Sync" }).first();
+  await expect.poll(() => runID(sync), { timeout: 30_000 }).toBeGreaterThan(before);
+  await idle();
   await expect(sync).toContainText("Succeeded");
   await expect(sync).toContainText(/\d+ new, \d+ changed/);
+  const synced = await runID(sync);
 
   await page.getByRole("button", { name: "Reconcile now" }).click();
   await expect(page.getByText("The run is in the queue.")).toBeVisible();
-  await expect(manual).toHaveCount(before + 2, { timeout: 30_000 });
-  await idle();
   const reconcile = manual.filter({ hasText: "Reconciliation" }).first();
+  await expect.poll(() => runID(reconcile), { timeout: 30_000 }).toBeGreaterThan(synced);
+  await idle();
   await expect(reconcile).toContainText("Succeeded");
   await expect(reconcile).toContainText(/\d+ deleted/);
   await expect(page.getByTestId("permissions-checked")).toHaveText(/Permissions checked .*(now|second)/, {

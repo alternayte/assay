@@ -1040,7 +1040,7 @@
           },
           "options": {
             "additionalProperties": {},
-            "description": "Options of the kind. Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token; the deployment of a stored connection changes only with the switch to Cloud. Azure DevOps: apiVersion. Backstage: frontendUrl. GitHub and Azure DevOps: historyMonths, the months of pull requests, issues and work items to read (default 24, 0 turns history off), and pullRequests, issues and wiki (each true by default). Teams: tenant and clientId of the Entra app. Teams and Slack: retainDays, the days to keep a thread after its newest message (default 0 keeps all threads).",
+            "description": "Options of the kind. Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token; the deployment of a stored connection changes only with the switch to Cloud. Azure DevOps: apiVersion. Backstage: frontendUrl. GitHub and Azure DevOps: historyMonths, the months of pull requests, issues and work items to read (default 24, 0 turns history off), and pullRequests, issues and wiki (each true by default). GitHub: auth, token by default or app, and for app the clientId and installationId of the GitHub App. Teams: tenant and clientId of the Entra app. Teams and Slack: retainDays, the days to keep a thread after its newest message (default 0 keeps all threads).",
             "type": "object"
           },
           "parallelParts": {
@@ -1084,7 +1084,7 @@
             "type": "integer"
           },
           "token": {
-            "description": "A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token.",
+            "description": "A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For a GitHub App, the PEM private key of the app. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token.",
             "maxLength": 4096,
             "type": "string"
           }
@@ -6946,7 +6946,7 @@
           },
           "options": {
             "additionalProperties": {},
-            "description": "For Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token. A site URL that ends in .atlassian.net is cloud by default. For Teams: tenant and clientId of the Entra app.",
+            "description": "For Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token. A site URL that ends in .atlassian.net is cloud by default. For GitHub: auth, token by default or app, and for app the clientId and installationId of the GitHub App. For Teams: tenant and clientId of the Entra app.",
             "type": "object"
           },
           "scope": {
@@ -6954,7 +6954,7 @@
             "type": "object"
           },
           "token": {
-            "description": "A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token.",
+            "description": "A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For a GitHub App, the PEM private key of the app. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token.",
             "maxLength": 4096,
             "type": "string"
           }

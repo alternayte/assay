@@ -4,7 +4,7 @@ A connection is one configured source system with a token, a scope and a visibil
 
 Assay checks visibility per connection, not per item. Give each connection a token that reads only what its groups may see. A token of a service account in the source with access to the shared scope only is the safest choice.
 
-Connectors are read-only. The connector HTTP client sends only GET and HEAD requests, only to the host of the connection, and follows no redirect to another host. A Cloud connection with a scoped token also sends to `api.atlassian.com`. A Teams connection also sends one POST to the token endpoint of its Entra ID tenant, because Microsoft Graph has no other way to give an app-only token. Use a token with read access only.
+Connectors are read-only. The connector HTTP client sends only GET and HEAD requests, only to the host of the connection, and follows no redirect to another host. A Cloud connection with a scoped token also sends to `api.atlassian.com`. A Teams connection also sends one POST to the token endpoint of its Entra ID tenant, because Microsoft Graph has no other way to give an app-only token. A GitHub App connection also sends one POST to the installation token URL of its app, because GitHub has no other way to give an installation token. Use a token with read access only.
 
 ## Sources
 
@@ -14,7 +14,7 @@ Connectors are read-only. The connector HTTP client sends only GET and HEAD requ
 | Jira Cloud | REST v3, search with `/rest/api/3/search/jql` | API token (Basic, email and token) | Projects, or a JQL query |
 | Confluence Data Center | `/rest/api/content` | Personal access token (bearer) | Spaces, optional ancestors and labels |
 | Confluence Cloud | CQL search of `/wiki/rest/api/content/search`, pages and spaces of REST v2 | API token (Basic, email and token) | Spaces, optional ancestors and labels |
-| GitHub (cloud and Enterprise Server) | REST v3 | Token (bearer) | Repositories, default branch |
+| GitHub (cloud and Enterprise Server) | REST v3 | Token (bearer), or the installation token of your own GitHub App | Repositories, default branch |
 | Azure DevOps Server | Items API, `api-version` 7.1 by default | Personal access token (Basic) | Repositories |
 | GitLab (gitlab.com and self-managed) | REST v4 | Personal, group or project access token with `read_api` and `read_repository` (`PRIVATE-TOKEN` header) | Projects, default branch |
 | Bitbucket Data Center | REST 1.0 | HTTP access token with Repository read (bearer) | Repositories, default branch |
@@ -54,6 +54,25 @@ Repositories give only the files that the include globs select. The defaults are
 `README*`, `docs/**/*.md`, `**/adr/**/*.md`, `**/decisions/**/*.md`, `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS`, `.bitbucket/CODEOWNERS`, `**/catalog-info.yaml`, `**/openapi*.{yaml,yml,json}`, `**/*.proto`, `go.mod`, `package.json`, `*.csproj`, `Directory.Packages.props`, `Chart.yaml`, `**/values*.yaml`, `deploy/**/*.yaml` and `k8s/**`.
 
 A file above 512 KB, or a repository above 2,000 files, is skipped. Each run lists the skipped items with a reason. Admins change the limits in Settings, General.
+
+### GitHub App
+
+A GitHub connection reads with a personal access token or as a GitHub App installation. An app reads as the app, not as a person, and has its own rate limit.
+
+1. In the settings of your GitHub organization, create a GitHub App. Turn off the webhook of the app. Assay does not use it.
+2. Give the app these repository permissions, each with read-only access: Contents, Metadata, Pull requests and Issues. Give it no write permission.
+3. Install the app on the organization. Select all repositories, or only the repositories that Assay reads.
+4. Make a private key for the app. GitHub downloads a `.pem` file.
+5. Copy the client ID from the settings page of the app. Copy the installation ID from the end of the URL of the installation, `.../settings/installations/<installation ID>`.
+6. In the wizard, set Authentication to GitHub App. Enter the base URL, the client ID and the installation ID, and paste the full `.pem` file. Assay stores the private key encrypted with `ASSAY_SECRET_KEY`. No route returns it.
+
+The test shows the account that the app is installed on, and the scope picker lists the repositories of the installation from `GET /installation/repositories`.
+
+Assay signs a JWT with the private key: RS256, `iat` 60 seconds in the past, `exp` 9 minutes ahead and `iss` the client ID. It sends the JWT in one POST to `<base URL>/app/installations/<installation ID>/access_tokens`. The answer is an installation token that lives one hour. Assay keeps it until 5 minutes before it expires, and then gets a new one. A separate token client sends this POST, and it sends only POST and only to that URL. Every read is a GET with the installation token. Enterprise Server uses the same paths below `https://<host>/api/v3`.
+
+When GitHub refuses the JWT or does not know the installation, the connection pauses with a message about the app credentials. Check the client ID, the installation ID and the private key, then resume the connection.
+
+The webhooks of a repository or an organization work for an app connection as for a token connection. Assay does not receive the webhooks of the app.
 
 ## Atlassian Cloud
 

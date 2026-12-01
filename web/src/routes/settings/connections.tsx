@@ -53,6 +53,11 @@ const chatBaseUrl: Partial<Record<Kind, string>> = {
   slack: "https://slack.com/api",
 };
 
+type GitHubAuth = "token" | "app";
+
+/** A GitHub connection that reads as a GitHub App installation. */
+const isGitHubApp = (s: Source) => s.kind === "github" && s.githubAuth === "app";
+
 /** The label of the secret of a connection. */
 function tokenLabel(kind: Kind): string {
   if (kind === "teams") return t("connections.clientSecret");
@@ -240,7 +245,11 @@ type Source = {
   authName?: string;
   /** The Entra tenant and app of a Teams connection. */
   tenant?: string;
+  /** The client ID of the Entra app, or of the GitHub App. */
   clientId?: string;
+  /** GitHub: a personal access token, or a GitHub App whose private key is the token. */
+  githubAuth?: GitHubAuth;
+  installationId?: string;
   /** The retention of a chat connection in days. 0 keeps all threads. */
   retainDays?: string;
   /** The history options of a repository connection. */
@@ -340,7 +349,15 @@ function optionsOf(s: Source): Record<string, unknown> | undefined {
     return { tenant: s.tenant?.trim() ?? "", clientId: s.clientId?.trim() ?? "", retainDays: retainOf(s) };
   if (s.kind === "slack") return { retainDays: retainOf(s) };
   if (s.kind === "azdo") return { apiVersion: s.apiVersion?.trim() || undefined, ...historyOf(s) };
-  if (s.kind === "github") return historyOf(s);
+  if (s.kind === "github") {
+    if (!isGitHubApp(s)) return { ...historyOf(s), auth: "token" };
+    return {
+      ...historyOf(s),
+      auth: "app",
+      clientId: s.clientId?.trim() ?? "",
+      installationId: s.installationId?.trim() ?? "",
+    };
+  }
   if (s.kind === "backstage") return { frontendUrl: s.frontendUrl?.trim() || undefined };
   if (isAtlassian(s.kind)) {
     if (!isCloud(s)) return { deployment: "dc" };
@@ -351,9 +368,15 @@ function optionsOf(s: Source): Record<string, unknown> | undefined {
 
 /**
  * The copy of a successful test: a web site counts the pages of its seed,
- * Teams the teams of the app and Slack the channels of the bot.
+ * Teams the teams of the app and Slack the channels of the bot. A GitHub
+ * App names the account that it is installed on.
  */
-function testCopy(kind: Kind, other: CopyKey): CopyKey {
+function testCopy(s: Source, other: CopyKey): CopyKey {
+  const kind = s.kind;
+  if (isGitHubApp(s))
+    return other === "connections.testRepoOk"
+      ? "connections.testGitHubAppOk"
+      : "connections.testGitHubAppScopeOk";
   if (kind === "web") return "connections.testWebOk";
   if (kind === "teams") return "connections.testTeamsOk";
   if (kind === "slack") return "connections.testSlackOk";
@@ -495,6 +518,50 @@ function SourceFields({
           </Field>
         </>
       )}
+      {value.kind === "github" && (
+        <Field label={t("connections.githubAuth")} hint={t("connections.githubAuthHint")}>
+          {(p) => (
+            <Select
+              {...p}
+              value={value.githubAuth ?? "token"}
+              onChange={(e) => onChange({ ...value, githubAuth: e.target.value as GitHubAuth })}
+            >
+              <option value="token">{t("connections.githubAuths.token")}</option>
+              <option value="app">{t("connections.githubAuths.app")}</option>
+            </Select>
+          )}
+        </Field>
+      )}
+      {isGitHubApp(value) && (
+        <>
+          <Field label={t("connections.clientId")} hint={t("connections.githubClientIdHint")}>
+            {(p) => (
+              <Input
+                {...p}
+                required
+                autoComplete="off"
+                className="font-mono"
+                value={value.clientId ?? ""}
+                onChange={(e) => onChange({ ...value, clientId: e.target.value })}
+              />
+            )}
+          </Field>
+          <Field label={t("connections.installationId")} hint={t("connections.installationIdHint")}>
+            {(p) => (
+              <Input
+                {...p}
+                required
+                inputMode="numeric"
+                pattern="[0-9]+"
+                autoComplete="off"
+                className="font-mono"
+                value={value.installationId ?? ""}
+                onChange={(e) => onChange({ ...value, installationId: e.target.value })}
+              />
+            )}
+          </Field>
+        </>
+      )}
       {value.kind === "web" && (
         <Field label={t("connections.authName")} hint={t("connections.authNameHint")}>
           {(p) => (
@@ -509,36 +576,62 @@ function SourceFields({
           )}
         </Field>
       )}
-      <Field
-        label={
-          isCloud(value)
-            ? t("connections.apiToken")
-            : value.kind === "web"
-              ? t("connections.authValue")
-              : tokenLabel(value.kind)
-        }
-        hint={
-          keepToken
-            ? t("connections.tokenKeep")
-            : isCloud(value)
-              ? t("connections.apiTokenHint")
+      {isGitHubApp(value) ? (
+        <Field
+          label={t("connections.privateKey")}
+          hint={keepToken ? t("connections.privateKeyKeep") : t("connections.privateKeyHint")}
+          className="sm:col-span-2"
+        >
+          {(p) => (
+            <Textarea
+              {...p}
+              rows={4}
+              autoComplete="off"
+              spellCheck={false}
+              required={!keepToken}
+              className="font-mono text-sm"
+              value={value.token}
+              onChange={(e) => onChange({ ...value, token: e.target.value })}
+            />
+          )}
+        </Field>
+      ) : (
+        <Field
+          label={
+            isCloud(value)
+              ? t("connections.apiToken")
               : value.kind === "web"
-                ? t("connections.authValueHint")
-                : tokenHint(value.kind)
-        }
-      >
-        {(p) => (
-          <Input
-            {...p}
-            type="password"
-            autoComplete="off"
-            required={!keepToken && needsToken(value.kind)}
-            className="font-mono"
-            value={value.token}
-            onChange={(e) => onChange({ ...value, token: e.target.value })}
-          />
-        )}
-      </Field>
+                ? t("connections.authValue")
+                : tokenLabel(value.kind)
+          }
+          hint={
+            keepToken
+              ? t("connections.tokenKeep")
+              : isCloud(value)
+                ? t("connections.apiTokenHint")
+                : value.kind === "web"
+                  ? t("connections.authValueHint")
+                  : tokenHint(value.kind)
+          }
+        >
+          {(p) => (
+            <Input
+              {...p}
+              type="password"
+              autoComplete="off"
+              required={!keepToken && needsToken(value.kind)}
+              className="font-mono"
+              value={value.token}
+              onChange={(e) => onChange({ ...value, token: e.target.value })}
+            />
+          )}
+        </Field>
+      )}
+      {isGitHubApp(value) && (
+        <div className="sm:col-span-2">
+          <Notice>{t("connections.setupGitHubApp")}</Notice>
+        </div>
+      )}
       {isCloud(value) && (
         <label className="flex cursor-pointer items-start gap-3 sm:col-span-2">
           <input
@@ -724,6 +817,8 @@ function ScopePicker({
       query?.teams?.join(","),
       source.tenant,
       source.clientId,
+      source.githubAuth,
+      source.installationId,
       source.kind,
       source.baseUrl,
       source.apiVersion,
@@ -1151,7 +1246,7 @@ export function NewConnectionPage() {
               <Notice tone="success">
                 {t(
                   testCopy(
-                    source.kind,
+                    source,
                     isRepo(source.kind)
                       ? "connections.testRepoOk"
                       : test.data.more
@@ -1693,6 +1788,8 @@ function ConfigurationSheet({ c }: { c: Connection }) {
     historyMonths: String(c.options?.historyMonths ?? 24),
     tenant: String(c.options?.tenant ?? ""),
     clientId: String(c.options?.clientId ?? ""),
+    githubAuth: c.options?.auth === "app" ? "app" : "token",
+    installationId: String(c.options?.installationId ?? ""),
     retainDays: String(c.options?.retainDays ?? 0),
     pullRequests: c.options?.pullRequests !== false,
     issues: c.options?.issues !== false,
@@ -1760,10 +1857,13 @@ function ConfigurationSheet({ c }: { c: Connection }) {
           </Button>
           {test.isSuccess && (
             <Notice tone="success">
-              {t(testCopy(kind, test.data.more ? "connections.testScopeOkMore" : "connections.testScopeOk"), {
-                user: test.data.user,
-                count: test.data.sample,
-              })}
+              {t(
+                testCopy(source, test.data.more ? "connections.testScopeOkMore" : "connections.testScopeOk"),
+                {
+                  user: test.data.user,
+                  count: test.data.sample,
+                },
+              )}
             </Notice>
           )}
           {test.isError && <Notice tone="danger">{messageOf(test.error)}</Notice>}

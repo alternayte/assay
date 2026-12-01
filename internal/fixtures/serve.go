@@ -52,6 +52,12 @@ func Serve(ctx context.Context, addr string, log *slog.Logger) error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(hs)
 	})
+	// The private key of the fake GitHub App, for a person or a browser test
+	// that creates an app connection.
+	mux.HandleFunc("GET /control/github-app/key", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		_, _ = w.Write([]byte(GitHubAppKey()))
+	})
 	mux.HandleFunc("POST /control/pages/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Append string `json:"append"`

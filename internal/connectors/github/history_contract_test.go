@@ -36,7 +36,7 @@ func TestSCN_CON_018_GitHubHistory(t *testing.T) {
 	hist := connectors.History{Months: 24, PullRequests: true, Issues: true, Wiki: true, Now: time.Now,
 		Jira: []connectors.JiraProject{{Host: "jira.acme.test", Key: "PAY"}}}
 	k, err := github.New(c, []byte(`{"repositories":["acme/payments-api"]}`), tree.Globs{Include: tree.DefaultGlobs},
-		connectors.Limits{MaxItemBytes: 512 << 10, MaxFilesPerRepo: 2000}, hist)
+		connectors.Limits{MaxItemBytes: 512 << 10, MaxFilesPerRepo: 2000}, hist, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -200,9 +200,12 @@ func (s *Sources) github(w http.ResponseWriter, r *http.Request, prefix, web str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	repoJSON := func(rp *Repo) map[string]any {
-		_, name, _ := strings.Cut(rp.ID, "/")
+		owner, name, _ := strings.Cut(rp.ID, "/")
 		return map[string]any{"full_name": rp.ID, "name": name, "default_branch": rp.Branch,
-			"html_url": origin(r) + web + "/" + rp.ID, "private": false}
+			"html_url": origin(r) + web + "/" + rp.ID, "private": false, "owner": map[string]any{"login": owner}}
+	}
+	if s.githubInstallation(w, r, p, repoJSON) {
+		return
 	}
 	switch p {
 	case "/user":

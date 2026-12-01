@@ -1248,6 +1248,7 @@ func (s *Service) tombstone(ctx context.Context, itemID int64) (int, error) {
 // fetchAll stores items with the concurrency of the connection. It fetches
 // each ref that does not carry its item. A 401 or 403 stops the part.
 func (s *Service) fetchAll(ctx context.Context, conn Connection, k connectors.Connector, part connectors.Part, refs []connectors.Ref, st *stats) {
+	before := st.counts()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan connectors.Ref)
@@ -1275,6 +1276,20 @@ func (s *Service) fetchAll(ctx context.Context, conn Connection, k connectors.Co
 	}
 	close(work)
 	wg.Wait()
+	s.planEmbed(ctx, st, before)
+}
+
+// planEmbed queues the embed plan when items were created or updated since
+// the counts before, so that their new chunks get range jobs. The plan also
+// runs every minute, so a failed insert only delays it.
+func (s *Service) planEmbed(ctx context.Context, st *stats, before counts) {
+	c := st.counts()
+	if c.Created+c.Updated == before.Created+before.Updated || s.River == nil {
+		return
+	}
+	if _, err := s.River.Insert(context.WithoutCancel(ctx), content.EmbedPlanArgs{}, nil); err != nil {
+		s.Log.Warn("embed plan not queued", "error", err.Error())
+	}
 }
 
 func (s *Service) fetchOne(ctx context.Context, conn Connection, k connectors.Connector, part connectors.Part, r connectors.Ref, st *stats) error {

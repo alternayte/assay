@@ -21,6 +21,7 @@ import (
 	"github.com/alternayte/assay/internal/auth"
 	"github.com/alternayte/assay/internal/connectors"
 	"github.com/alternayte/assay/internal/connectors/chat"
+	"github.com/alternayte/assay/internal/connectors/github"
 	"github.com/alternayte/assay/internal/connectors/slack"
 	"github.com/alternayte/assay/internal/connectors/teams"
 	"github.com/alternayte/assay/internal/connectors/web"
@@ -114,10 +115,10 @@ type RunRecord struct {
 type sourceBody struct {
 	Kind         string         `json:"kind" enum:"confluence,jira,github,azdo,gitlab,bitbucket,backstage,web,teams,slack"`
 	BaseURL      string         `json:"baseUrl" format:"uri" doc:"For Confluence and Jira, the URL before /rest, such as https://wiki.acme.test. For GitHub, https://api.github.com or https://<host>/api/v3. For Azure DevOps Server, the collection URL. For GitLab, https://gitlab.com or the GitLab URL. For Bitbucket Data Center, the Bitbucket URL before /rest. For a web site, the base URL of the site. For Teams, the Graph URL https://graph.microsoft.com/v1.0. For Slack, https://slack.com/api."`
-	Token        string         `json:"token,omitempty" maxLength:"4096" doc:"A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token."`
+	Token        string         `json:"token,omitempty" maxLength:"4096" doc:"A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For a GitHub App, the PEM private key of the app. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token."`
 	ConnectionID *int64         `json:"connectionId,omitempty" doc:"Use the stored token of this connection when token is empty."`
 	Scope        map[string]any `json:"scope,omitempty"`
-	Options      map[string]any `json:"options,omitempty" doc:"For Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token. A site URL that ends in .atlassian.net is cloud by default. For Teams: tenant and clientId of the Entra app."`
+	Options      map[string]any `json:"options,omitempty" doc:"For Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token. A site URL that ends in .atlassian.net is cloud by default. For GitHub: auth, token by default or app, and for app the clientId and installationId of the GitHub App. For Teams: tenant and clientId of the Entra app."`
 	IncludeGlobs []string       `json:"includeGlobs,omitempty" doc:"Repository files to read. Empty uses the default globs."`
 	ExcludeGlobs []string       `json:"excludeGlobs,omitempty"`
 	CodeGlobs    []string       `json:"codeGlobs,omitempty" doc:"Source files to index. Empty turns code indexing off."`
@@ -126,9 +127,9 @@ type sourceBody struct {
 type connectionBody struct {
 	Kind            string         `json:"kind" enum:"confluence,jira,github,azdo,gitlab,bitbucket,backstage,web,teams,slack"`
 	BaseURL         string         `json:"baseUrl" format:"uri"`
-	Token           string         `json:"token,omitempty" maxLength:"4096" doc:"A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token."`
+	Token           string         `json:"token,omitempty" maxLength:"4096" doc:"A read-only personal access token, or an API token on Atlassian Cloud. For a web site, an optional auth header as Name: value. For a GitHub App, the PEM private key of the app. For Teams, the client secret of the Entra app. For Slack, the bot token of the internal app. Write-only. Empty keeps the stored token."`
 	Scope           map[string]any `json:"scope,omitempty"`
-	Options         map[string]any `json:"options,omitempty" doc:"Options of the kind. Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token; the deployment of a stored connection changes only with the switch to Cloud. Azure DevOps: apiVersion. Backstage: frontendUrl. GitHub and Azure DevOps: historyMonths, the months of pull requests, issues and work items to read (default 24, 0 turns history off), and pullRequests, issues and wiki (each true by default). Teams: tenant and clientId of the Entra app. Teams and Slack: retainDays, the days to keep a thread after its newest message (default 0 keeps all threads)."`
+	Options         map[string]any `json:"options,omitempty" doc:"Options of the kind. Jira and Confluence: deployment (dc or cloud), and on Cloud the email of the token account and scoped for a scoped API token; the deployment of a stored connection changes only with the switch to Cloud. Azure DevOps: apiVersion. Backstage: frontendUrl. GitHub and Azure DevOps: historyMonths, the months of pull requests, issues and work items to read (default 24, 0 turns history off), and pullRequests, issues and wiki (each true by default). GitHub: auth, token by default or app, and for app the clientId and installationId of the GitHub App. Teams: tenant and clientId of the Entra app. Teams and Slack: retainDays, the days to keep a thread after its newest message (default 0 keeps all threads)."`
 	Name            string         `json:"name" minLength:"1" maxLength:"100"`
 	IncludeGlobs    []string       `json:"includeGlobs,omitempty"`
 	ExcludeGlobs    []string       `json:"excludeGlobs,omitempty"`
@@ -159,11 +160,41 @@ func checkOptions(kind string, options map[string]any) error {
 	if kind != "github" && kind != "azdo" {
 		return nil
 	}
+	if _, _, err := github.ParseApp(rawJSON(options)); kind == "github" && err != nil {
+		return api.Problem(http.StatusUnprocessableEntity, "invalid_options", chatMessage(err, "github: "))
+	}
 	if _, err := connectors.ParseHistory(rawJSON(options)); err != nil {
 		return api.Problem(http.StatusUnprocessableEntity, "invalid_options",
 			"The history options are not valid. historyMonths is a whole number of 0 or more, and pullRequests, issues and wiki are true or false.")
 	}
 	return nil
+}
+
+// isGitHubApp reports whether the options of a connection select a GitHub
+// App installation.
+func isGitHubApp(kind string, options []byte) bool {
+	_, app, _ := github.ParseApp(options)
+	return kind == "github" && app
+}
+
+// checkSecret checks the secret of a connection: the private key of a
+// GitHub App connection, when one is given.
+func checkSecret(kind, token string, options map[string]any) error {
+	if token == "" || !isGitHubApp(kind, rawJSON(options)) {
+		return nil
+	}
+	if _, err := github.ParsePrivateKey(token); err != nil {
+		return api.Problem(http.StatusUnprocessableEntity, "invalid_private_key", chatMessage(err, "github: "))
+	}
+	return nil
+}
+
+// tokenRequired is the problem of a connection without a secret.
+func tokenRequired(kind string, options map[string]any) error {
+	if isGitHubApp(kind, rawJSON(options)) {
+		return api.Problem(http.StatusUnprocessableEntity, "token_required", "Enter the private key of the GitHub App.")
+	}
+	return api.Problem(http.StatusUnprocessableEntity, "token_required", "Enter a personal access token.")
 }
 
 // chatMessage is the message of an option or scope error for people.
@@ -257,18 +288,22 @@ func (s *Service) resolve(ctx context.Context, b sourceBody) (source, error) {
 		}
 		// The stored token goes only to the host that it belongs to (SI-04).
 		// The requests then share the rate of the stored connection.
-		if stored.Kind == src.Kind && stored.BaseURL == src.BaseURL {
+		// A private key is no token, and a token is no private key.
+		if stored.Kind == src.Kind && stored.BaseURL == src.BaseURL && isGitHubApp(stored.Kind, stored.Options) == isGitHubApp(src.Kind, src.Options) {
 			src.Token, src.ConnectionID = stored.Token, stored.ConnectionID
 			src.Concurrency, src.PerSecond = stored.Concurrency, stored.PerSecond
 		}
 	}
+	if err := checkOptions(src.Kind, b.Options); err != nil {
+		return source{}, err
+	}
 	if src.Token == "" && src.Kind != "web" {
-		return source{}, api.Problem(http.StatusUnprocessableEntity, "token_required", "Enter a personal access token.")
+		return source{}, tokenRequired(src.Kind, b.Options)
 	}
 	if err := checkWeb(src.Kind, src.Token, b.Scope); err != nil {
 		return source{}, err
 	}
-	if err := checkOptions(src.Kind, b.Options); err != nil {
+	if err := checkSecret(src.Kind, src.Token, b.Options); err != nil {
 		return source{}, err
 	}
 	if err := checkScope(src.Kind, b.Scope); err != nil {
@@ -442,9 +477,12 @@ func (s *Service) Register(a huma.API) {
 			return nil, err
 		}
 		if b.Token == "" && b.Kind != "web" {
-			return nil, api.Problem(http.StatusUnprocessableEntity, "token_required", "Enter a personal access token.")
+			return nil, tokenRequired(b.Kind, b.Options)
 		}
 		if err := checkWeb(b.Kind, b.Token, b.Scope); err != nil {
+			return nil, err
+		}
+		if err := checkSecret(b.Kind, b.Token, b.Options); err != nil {
 			return nil, err
 		}
 		opts, err := s.atlassianOptions(ctx, b.Kind, strings.TrimRight(b.BaseURL, "/"), b.Options)
@@ -480,6 +518,9 @@ func (s *Service) Register(a huma.API) {
 			return nil, err
 		}
 		if err := checkWeb(b.Kind, b.Token, b.Scope); err != nil {
+			return nil, err
+		}
+		if err := checkSecret(b.Kind, b.Token, b.Options); err != nil {
 			return nil, err
 		}
 		if atlassian(b.Kind) {
@@ -525,6 +566,10 @@ func (s *Service) Register(a huma.API) {
 			// The stored token goes only to the host that it belongs to (SI-04).
 			if b.Token == "" && cur.SecretID != nil && cur.BaseUrl != strings.TrimRight(b.BaseURL, "/") {
 				return api.Problem(http.StatusUnprocessableEntity, "token_required", "Enter the token again for the new URL.")
+			}
+			// A switch between a token and a GitHub App needs the new secret.
+			if b.Token == "" && cur.SecretID != nil && isGitHubApp(cur.Kind, cur.Options) != isGitHubApp(b.Kind, rawJSON(b.Options)) {
+				return tokenRequired(b.Kind, b.Options)
 			}
 			if _, err := q.UpdateConnection(ctx, UpdateConnectionParams{ID: in.ID, Name: strings.TrimSpace(b.Name),
 				BaseUrl: strings.TrimRight(b.BaseURL, "/"), Scope: rawJSON(b.Scope), Options: rawJSON(b.Options),

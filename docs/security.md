@@ -17,7 +17,9 @@ The leak suite of the build plants a canary word in a restricted space and check
 
 Connectors are read-only. They send only GET and HEAD requests to the host of the connection and follow no redirect to another host. A 401 or 403 from a source pauses the connection and hides its content at once.
 
-The Entra ID directory sync has one exception. Microsoft Graph has no token flow over GET, so a separate token client sends one POST with the client credentials to the token URL of the tenant. That client sends only POST and only to that exact URL. The Graph reads use the GET-only connector client.
+The Entra ID token client is the first exception, for the directory sync and for Teams connections. Microsoft Graph has no token flow over GET, so a separate token client sends one POST with the client credentials to the token URL of the tenant. That client sends only POST and only to that exact URL. The Graph reads use the GET-only connector client.
+
+A GitHub connection that reads as a GitHub App installation is the second exception. GitHub gives an installation token only for a POST. A separate token client sends one POST with the RS256 JWT of the app to `<base URL>/app/installations/<installation ID>/access_tokens`. That client sends only POST and only to that exact URL. It gets a new token 5 minutes before the old token expires. The repository reads use the GET-only connector client with the installation token. A refusal of the token URL pauses the connection.
 
 Source text is data, not instructions. Model prompts mark it as data, MCP outputs put it only in `excerpt` and `quote` fields with a notice, and the UI renders it without scripts.
 
@@ -40,7 +42,7 @@ Source text is data, not instructions. Model prompts mark it as data, MCP output
 
 ## Secrets and tokens
 
-- Source tokens, model keys, the SMTP password and the OIDC client secret are encrypted with `ASSAY_SECRET_KEY` (AES-GCM). Routes never return them.
+- Source tokens, GitHub App private keys, model keys, the SMTP password and the OIDC client secret are encrypted with `ASSAY_SECRET_KEY` (AES-GCM). Routes never return them.
 - Access tokens, invite links and reset links are stored as SHA-256 hashes and show once. Access tokens expire after 90 days by default and after 365 days at most.
 - Deactivation of a user ends their sessions and tokens at once.
 - Sign-in has rate limits per address and per IP.

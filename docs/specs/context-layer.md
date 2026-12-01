@@ -32,7 +32,7 @@ More worker replicas add real embed capacity, and model calls keep one rate per 
 - A `BeforeSessionCreate` hook refuses a session for a service account. Invites, reset links, role changes and SSO directory sync refuse or skip it — it cannot sign in by any path.
 - A service account is not in Everyone. `VisibleSet` applies the built-in group only to users without a `service_accounts` row — an agent gets explicit grants, not the grants of all staff.
 - An admin adds a service account to groups, and creates and revokes its access tokens with the `read` and `propose` scopes. The service account owns its tokens, so they keep working when the owner is deactivated. Settings, Users then shows that the owner is inactive.
-- The audit log and proposal cards name the service account, not the owner.
+- The audit log and the stored proposer of a card are the service account, not the owner.
 - A service account cannot use OAuth on `/mcp`, because OAuth needs a sign-in. It uses access tokens only.
 - docs/mcp.md lists `get_changes`, `report_problem`, `as_of` and service account tokens.
 

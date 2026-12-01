@@ -89,6 +89,8 @@ type Options struct {
 	Auth auth.Options
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// NoChangeSettle lists changes for agents at once. Only tests set it.
+	NoChangeSettle bool
 
 	// workers adds job workers. Only package tests set it.
 	workers func(*river.Workers)
@@ -178,7 +180,7 @@ func (s *Server) services() error {
 	s.extract = &extract.Service{Pool: s.pool, Models: s.models, Log: s.log, Metrics: extract.NewMetrics()}
 	s.registry = &registry.Service{Pool: s.pool, Log: s.log, Now: s.now}
 	s.entities.Rename = s.registry.Rename
-	s.review = &review.Service{Pool: s.pool, Now: s.now}
+	s.review = &review.Service{Pool: s.pool, Now: s.now, NoSettle: s.opts.NoChangeSettle}
 	s.resolve = &resolve.Service{Pool: s.pool, Models: s.models, Entities: s.entities, Log: s.log, Now: s.now,
 		Apply: map[string]resolve.ApplyFunc{"term_edit": s.registry.ApplyTermEdit, "new_term": s.registry.ApplyNewTerm,
 			"correction": s.review.ApplyCorrection}, CreateSystem: s.registry.CreateSystem}

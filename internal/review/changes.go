@@ -84,6 +84,19 @@ type Change struct {
 	CardKind, Status, Reason string
 }
 
+// ChangeSettle is how long a change waits before Changes lists it. A row
+// gets the start time of its transaction, so a long transaction can commit a
+// change older than a cursor that Changes already returned. Changes lists a
+// change only after that time has passed, and an agent then misses nothing.
+const ChangeSettle = time.Minute
+
+func (s *Service) settle() float64 {
+	if s.NoSettle {
+		return 0
+	}
+	return ChangeSettle.Seconds()
+}
+
 // Changes lists up to limit visible changes after the cursor of f, oldest
 // first. more reports that changes after the last one exist.
 func (s *Service) Changes(ctx context.Context, vis visibility.Set, f ChangeFilter, limit int) (out []Change, more bool, err error) {
@@ -106,7 +119,7 @@ func (s *Service) Changes(ctx context.Context, vis visibility.Set, f ChangeFilte
 	lim := int32(limit + 1) //nolint:gosec // The limit is small.
 	since := f.After.At
 	items, err := q.ChangedItemsAfter(ctx, ChangedItemsAfterParams{Visible: vis, Since: since, ConnectionID: f.ConnectionID,
-		EntityID: f.EntityID, AfterID: afterID(ChangeItem), Lim: lim})
+		EntityID: f.EntityID, AfterID: afterID(ChangeItem), Lim: lim, SettleSecs: s.settle()})
 	if err != nil {
 		return nil, false, err
 	}
@@ -119,7 +132,7 @@ func (s *Service) Changes(ctx context.Context, vis visibility.Set, f ChangeFilte
 		out = append(out, c)
 	}
 	terms, err := q.NewTermsAfter(ctx, NewTermsAfterParams{Visible: vis, Since: since, AfterID: afterID(ChangeTerm), EntityID: f.EntityID,
-		ConnectionID: f.ConnectionID, Lim: lim})
+		ConnectionID: f.ConnectionID, Lim: lim, SettleSecs: s.settle()})
 	if err != nil {
 		return nil, false, err
 	}
@@ -127,7 +140,7 @@ func (s *Service) Changes(ctx context.Context, vis visibility.Set, f ChangeFilte
 		out = append(out, Change{Cursor: Cursor{At: r.CreatedAt, Kind: ChangeTerm, ID: r.ID}, Term: ChangedEntity{Key: r.Key, Name: r.Name, Type: r.Type}})
 	}
 	cards, err := q.DecidedCardsAfter(ctx, DecidedCardsAfterParams{Since: since, AfterID: afterID(ChangeCard), Visible: vis,
-		ConnectionID: f.ConnectionID, EntityKey: f.EntityKey, Lim: lim})
+		ConnectionID: f.ConnectionID, EntityKey: f.EntityKey, Lim: lim, SettleSecs: s.settle()})
 	if err != nil {
 		return nil, false, err
 	}

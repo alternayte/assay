@@ -18,8 +18,10 @@ More worker replicas add real embed capacity, and model calls keep one rate per 
 - MCP tool `get_changes` (`read` scope) takes `since` (RFC 3339, at most 90 days back), and an optional `entity_key` or `connection_id` — 90 days is the limit of `/api/v1/updates`.
 - `get_changes` returns changed items with their entity, new terms, new conflicts and decided cards, in time order, with `next` set to the time of the last change returned — the agent passes `next` as `since` and misses nothing.
 - `get_changes` uses the queries of `internal/review/updates.go` with an item-level output, and keeps the 4,000-token limit with `truncated: true`.
+- `get_changes` lists a change only one minute after its time — a row carries the start time of its transaction, so a late commit could fall behind a cursor already returned.
 - `get_item` takes `as_of`. It returns the version whose `created_at` is the newest at or before `as_of`, split into passages at read time — only the current version has stored passages.
-- `get_entity` takes `as_of`. It returns the claims with `created_at <= as_of` and no `retracted_at` before `as_of` — claims already carry both times.
+- `get_entity` takes `as_of`. It returns the claims with `created_at <= as_of` and `retracted_at` null or after `as_of` — claims already carry both times.
+- A claim shows under `as_of` only when it has visible evidence now — a retracted claim has lost its evidence, and its source stays deleted as with a tombstone.
 - Aliases, the page and freshness stay current under `as_of` — Assay keeps no history of them.
 - A tombstoned item has no `as_of` read — tombstone deletes its versions on purpose, and the same error as for a hidden item applies.
 - MCP tool `report_problem` (`propose` scope) takes `claim_id`, `problem` (wrong_value, outdated, not_here), `reason`, `value` and `source` — it calls the existing `review.Report`, so the card and its review are the same as from the UI.

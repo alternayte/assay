@@ -114,6 +114,7 @@ WITH ch AS (
     SELECT v.item_id, max(v.created_at)::timestamptz AS at
     FROM source_versions v
     WHERE v.connection_id = ANY(@visible::bigint[]) AND v.created_at >= @since::timestamptz
+      AND v.created_at < now() - make_interval(secs => @settle_secs::float8)
       AND (@connection_id::bigint = 0 OR v.connection_id = @connection_id::bigint)
       AND (@entity_id::bigint = 0
            OR EXISTS (SELECT 1 FROM source_items si
@@ -161,6 +162,7 @@ ORDER BY ch.at, i.id;
 SELECT e.id, e.key, e.type, coalesce(entity_display_name(e.id, @visible::bigint[]), e.key)::text AS name, e.created_at
 FROM entities e
 WHERE e.type = 'term' AND e.merged_into IS NULL AND e.created_at >= @since::timestamptz
+  AND e.created_at < now() - make_interval(secs => @settle_secs::float8)
   AND (e.created_at, e.id) > (@since::timestamptz, @after_id::bigint)
   AND (@entity_id::bigint = 0 OR e.id = @entity_id::bigint)
   AND EXISTS (SELECT 1 FROM entity_sources es WHERE es.entity_id = e.id AND es.connection_id = ANY(@visible::bigint[])
@@ -179,6 +181,7 @@ SELECT p.id, p.kind, p.target, p.status, p.reason, p.decided_at::timestamptz AS 
 FROM proposals p
 LEFT JOIN decisions d ON d.id = p.decision_id
 WHERE p.status <> 'open' AND p.decided_at >= @since::timestamptz
+  AND p.decided_at < now() - make_interval(secs => @settle_secs::float8)
   AND (p.decided_at, p.id) > (@since::timestamptz, @after_id::bigint)
   AND p.connections <@ @visible::bigint[]
   AND (@connection_id::bigint = 0 OR @connection_id::bigint = ANY(p.connections))

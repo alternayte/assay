@@ -95,18 +95,19 @@ WITH ch AS (
     SELECT v.item_id, max(v.created_at)::timestamptz AS at
     FROM source_versions v
     WHERE v.connection_id = ANY($1::bigint[]) AND v.created_at >= $2::timestamptz
-      AND ($3::bigint = 0 OR v.connection_id = $3::bigint)
-      AND ($4::bigint = 0
+      AND v.created_at < now() - make_interval(secs => $3::float8)
+      AND ($4::bigint = 0 OR v.connection_id = $4::bigint)
+      AND ($5::bigint = 0
            OR EXISTS (SELECT 1 FROM source_items si
                       WHERE si.id = v.item_id AND si.connection_id = ANY($1::bigint[])
-                        AND si.entity_id = ANY(entity_members($4::bigint)))
+                        AND si.entity_id = ANY(entity_members($5::bigint)))
            OR EXISTS (SELECT 1 FROM claim_evidence ce JOIN claims cc ON cc.id = ce.claim_id
                       WHERE ce.item_id = v.item_id AND ce.connection_id = ANY($1::bigint[]) AND ce.state = 'current'
-                        AND cc.retracted_at IS NULL AND cc.subject_id = ANY(entity_members($4::bigint))))
+                        AND cc.retracted_at IS NULL AND cc.subject_id = ANY(entity_members($5::bigint))))
     GROUP BY v.item_id
-    HAVING (max(v.created_at), v.item_id) > ($2::timestamptz, $5::bigint)
+    HAVING (max(v.created_at), v.item_id) > ($2::timestamptz, $6::bigint)
     ORDER BY 2, 1
-    LIMIT $6
+    LIMIT $7
 )
 SELECT i.id, i.title, i.url, k.name AS connection, ch.at,
        (SELECT count(*) FROM source_versions o WHERE o.item_id = i.id AND o.connection_id = ANY($1::bigint[])) > 1 AS changed,
@@ -140,6 +141,7 @@ ORDER BY ch.at, i.id
 type ChangedItemsAfterParams struct {
 	Visible      []int64
 	Since        time.Time
+	SettleSecs   float64
 	ConnectionID int64
 	EntityID     int64
 	AfterID      int64
@@ -167,6 +169,7 @@ func (q *Queries) ChangedItemsAfter(ctx context.Context, arg ChangedItemsAfterPa
 	rows, err := q.db.Query(ctx, changedItemsAfter,
 		arg.Visible,
 		arg.Since,
+		arg.SettleSecs,
 		arg.ConnectionID,
 		arg.EntityID,
 		arg.AfterID,
@@ -207,17 +210,19 @@ SELECT p.id, p.kind, p.target, p.status, p.reason, p.decided_at::timestamptz AS 
 FROM proposals p
 LEFT JOIN decisions d ON d.id = p.decision_id
 WHERE p.status <> 'open' AND p.decided_at >= $1::timestamptz
-  AND (p.decided_at, p.id) > ($1::timestamptz, $2::bigint)
-  AND p.connections <@ $3::bigint[]
-  AND ($4::bigint = 0 OR $4::bigint = ANY(p.connections))
-  AND ($5::text = '' OR p.target = 'entity:' || $5::text
-       OR $5::text = ANY(coalesce(d.subject_refs, CASE WHEN p.payload ? 'keys' THEN array(SELECT jsonb_array_elements_text(p.payload->'keys')) END)))
+  AND p.decided_at < now() - make_interval(secs => $2::float8)
+  AND (p.decided_at, p.id) > ($1::timestamptz, $3::bigint)
+  AND p.connections <@ $4::bigint[]
+  AND ($5::bigint = 0 OR $5::bigint = ANY(p.connections))
+  AND ($6::text = '' OR p.target = 'entity:' || $6::text
+       OR $6::text = ANY(coalesce(d.subject_refs, CASE WHEN p.payload ? 'keys' THEN array(SELECT jsonb_array_elements_text(p.payload->'keys')) END)))
 ORDER BY p.decided_at, p.id
-LIMIT $6
+LIMIT $7
 `
 
 type DecidedCardsAfterParams struct {
 	Since        time.Time
+	SettleSecs   float64
 	AfterID      int64
 	Visible      []int64
 	ConnectionID int64
@@ -242,6 +247,7 @@ type DecidedCardsAfterRow struct {
 func (q *Queries) DecidedCardsAfter(ctx context.Context, arg DecidedCardsAfterParams) ([]DecidedCardsAfterRow, error) {
 	rows, err := q.db.Query(ctx, decidedCardsAfter,
 		arg.Since,
+		arg.SettleSecs,
 		arg.AfterID,
 		arg.Visible,
 		arg.ConnectionID,
@@ -466,17 +472,19 @@ const newTermsAfter = `-- name: NewTermsAfter :many
 SELECT e.id, e.key, e.type, coalesce(entity_display_name(e.id, $1::bigint[]), e.key)::text AS name, e.created_at
 FROM entities e
 WHERE e.type = 'term' AND e.merged_into IS NULL AND e.created_at >= $2::timestamptz
-  AND (e.created_at, e.id) > ($2::timestamptz, $3::bigint)
-  AND ($4::bigint = 0 OR e.id = $4::bigint)
+  AND e.created_at < now() - make_interval(secs => $3::float8)
+  AND (e.created_at, e.id) > ($2::timestamptz, $4::bigint)
+  AND ($5::bigint = 0 OR e.id = $5::bigint)
   AND EXISTS (SELECT 1 FROM entity_sources es WHERE es.entity_id = e.id AND es.connection_id = ANY($1::bigint[])
-                AND ($5::bigint = 0 OR es.connection_id = $5::bigint))
+                AND ($6::bigint = 0 OR es.connection_id = $6::bigint))
 ORDER BY e.created_at, e.id
-LIMIT $6
+LIMIT $7
 `
 
 type NewTermsAfterParams struct {
 	Visible      []int64
 	Since        time.Time
+	SettleSecs   float64
 	AfterID      int64
 	EntityID     int64
 	ConnectionID int64
@@ -497,6 +505,7 @@ func (q *Queries) NewTermsAfter(ctx context.Context, arg NewTermsAfterParams) ([
 	rows, err := q.db.Query(ctx, newTermsAfter,
 		arg.Visible,
 		arg.Since,
+		arg.SettleSecs,
 		arg.AfterID,
 		arg.EntityID,
 		arg.ConnectionID,

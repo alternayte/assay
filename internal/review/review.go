@@ -28,6 +28,8 @@ type Service struct {
 	Pool    *pgxpool.Pool
 	Resolve *resolve.Service
 	Now     func() time.Time
+	// NoSettle lists changes at once, without ChangeSettle. Only tests set it.
+	NoSettle bool
 }
 
 func (s *Service) now() time.Time {

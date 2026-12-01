@@ -101,7 +101,7 @@ An OAuth grant has the same scopes. A grant without `propose` cannot call `propo
 
 `get_entity` with `as_of` returns the claims that existed at that time: claims created at or before `as_of` and not retracted at `as_of`. Aliases, the page and freshness stay current, because Assay keeps no history of them. A claim shows only when it has visible evidence now.
 
-`get_changes` lists the visible changes after `since`. `since` is at most 90 days back. A change is a new or changed item, a new term, or a decided card. An item shows once, at the time of its newest version, with the entities that it is about and the conflicting claims with current evidence on it. `entity_key` or `connection_id` limits the changes. Give one of them, not both.
+`get_changes` lists the visible changes after `since`. `since` is at most 90 days back. A change shows one minute after Assay stores it, so that a change from a transaction that commits late is never skipped. A change is a new or changed item, a new term, or a decided card. An item shows once, at the time of its newest version, with the entities that it is about and the conflicting claims with current evidence on it. `entity_key` or `connection_id` limits the changes. Give one of them, not both.
 
 - The changes are in order of time, then kind (card, item, term), then ID.
 - The output has `next`, the time of the last change, and `after`, its kind and ID, such as `item:42`.

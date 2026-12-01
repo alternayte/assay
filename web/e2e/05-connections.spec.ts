@@ -48,6 +48,8 @@ test("SCN-SYN-003 sync now and reconcile now add two runs and update the permiss
 
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect(page.getByText("The run is in the queue.")).toBeVisible();
+  // The list can still be idle before the new run shows in it.
+  await expect(manual).toHaveCount(before + 1, { timeout: 30_000 });
   await idle();
   const sync = manual.filter({ hasText: "Sync" }).first();
   await expect(sync).toContainText("Succeeded");
@@ -55,8 +57,8 @@ test("SCN-SYN-003 sync now and reconcile now add two runs and update the permiss
 
   await page.getByRole("button", { name: "Reconcile now" }).click();
   await expect(page.getByText("The run is in the queue.")).toBeVisible();
+  await expect(manual).toHaveCount(before + 2, { timeout: 30_000 });
   await idle();
-  await expect(manual).toHaveCount(before + 2);
   const reconcile = manual.filter({ hasText: "Reconciliation" }).first();
   await expect(reconcile).toContainText("Succeeded");
   await expect(reconcile).toContainText(/\d+ deleted/);

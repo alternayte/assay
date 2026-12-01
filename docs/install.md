@@ -171,6 +171,8 @@ A new key also gives a new OAuth signing key. Every MCP client that connected wi
 
 The chart in `deploy/helm/assay` installs the same image on Kubernetes. It has a web Deployment with a Service and an optional Ingress, and a worker Deployment. The chart has no database. Assay needs PostgreSQL with the extensions pgvector, pg_trgm and unaccent.
 
+Assay creates the extensions that are missing. On managed PostgreSQL, such as Azure Database for PostgreSQL, only an admin can create vector. There, an admin runs `CREATE EXTENSION vector; CREATE EXTENSION pg_trgm; CREATE EXTENSION unaccent;` in the Assay database before the first start, and Assay uses them.
+
 ```sh
 helm install assay deploy/helm/assay \
   --set database.url='postgres://assay:PASSWORD@db.example.com:5432/assay' \

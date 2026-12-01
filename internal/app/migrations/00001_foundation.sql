@@ -1,7 +1,18 @@
 -- +goose Up
-CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-CREATE EXTENSION IF NOT EXISTS unaccent;
+-- Managed PostgreSQL can refuse CREATE EXTENSION IF NOT EXISTS vector to a
+-- user that is not an admin, even when an admin created the extension.
+-- +goose StatementBegin
+DO $$
+DECLARE
+    ext text;
+BEGIN
+    FOREACH ext IN ARRAY ARRAY['vector', 'pg_trgm', 'unaccent'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = ext) THEN
+            EXECUTE format('CREATE EXTENSION %I', ext);
+        END IF;
+    END LOOP;
+END $$;
+-- +goose StatementEnd
 
 CREATE TABLE groups (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

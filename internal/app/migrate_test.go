@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -79,5 +80,56 @@ func TestSCN_INS_004_ConcurrentStartMigratesOnce(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("server %d: /readyz = %d %s", i, rec.Code, rec.Body)
 		}
+	}
+}
+
+// Managed PostgreSQL, such as Azure Database for PostgreSQL, lets only an
+// admin create vector, and it refuses CREATE EXTENSION IF NOT EXISTS from
+// other users even when the extension exists. An event trigger stands for
+// that check here.
+func TestSCN_INS_009_StartsWithExtensionsAnAdminCreated(t *testing.T) {
+	ctx := context.Background()
+	adminURL := testkit.EmptyDB(t)
+	u, err := url.Parse(adminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := strings.TrimPrefix(u.Path, "/") + "_owner"
+
+	admin, err := pgx.Connect(ctx, adminURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close(ctx) }()
+	for _, stmt := range []string{
+		"CREATE EXTENSION vector",
+		"CREATE EXTENSION pg_trgm",
+		"CREATE EXTENSION unaccent",
+		"CREATE ROLE " + owner + " LOGIN PASSWORD 'owner'",
+		"ALTER DATABASE " + pgx.Identifier{strings.TrimPrefix(u.Path, "/")}.Sanitize() + " OWNER TO " + owner,
+		"ALTER SCHEMA public OWNER TO " + owner,
+		`CREATE FUNCTION refuse_create_extension() RETURNS event_trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+				RAISE EXCEPTION 'only an admin can use CREATE EXTENSION';
+			END IF;
+		END $$`,
+		"CREATE EVENT TRIGGER refuse_create_extension ON ddl_command_start WHEN TAG IN ('CREATE EXTENSION') EXECUTE FUNCTION refuse_create_extension()",
+	} {
+		if _, err := admin.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	u.User = url.UserPassword(owner, "owner")
+	s, err := app.New(ctx, testConfig(u.String()), slog.New(slog.DiscardHandler), app.Options{})
+	if err != nil {
+		t.Fatalf("start as the database owner: %v", err)
+	}
+	defer s.Close()
+
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/readyz = %d %s", rec.Code, rec.Body)
 	}
 }

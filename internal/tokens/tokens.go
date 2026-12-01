@@ -50,14 +50,15 @@ type Token struct {
 	Scopes     []string   `json:"scopes" enum:"read,propose"`
 }
 
-func toToken(k store.APIKey) Token {
+// ToToken is the API form of an auth-all key.
+func ToToken(k store.APIKey) Token {
 	return Token{ID: k.ID, Name: k.Name, Start: k.Start, CreatedAt: k.CreatedAt, ExpiresAt: k.ExpiresAt, LastUsedAt: k.LastUsedAt,
 		RevokedAt: k.RevokedAt, Scopes: k.ScopeList()}
 }
 
-// sessionOnly refuses a request that a token authenticates: a token never
+// SessionOnly refuses a request that a token authenticates: a token never
 // creates, lists or revokes tokens.
-func sessionOnly(ctx huma.Context, next func(huma.Context)) {
+func SessionOnly(ctx huma.Context, next func(huma.Context)) {
 	if p := api.Caller(ctx.Context()); p != nil && p.APIKey != nil {
 		api.WriteError(ctx, api.Problem(http.StatusForbidden, "session_required", "Sign in to manage access tokens."))
 		return
@@ -67,7 +68,7 @@ func sessionOnly(ctx huma.Context, next func(huma.Context)) {
 
 // Register adds the token routes.
 func (s *Service) Register(a huma.API) {
-	mw := huma.Middlewares{api.Require(auth.RoleMember), sessionOnly}
+	mw := huma.Middlewares{api.Require(auth.RoleMember), SessionOnly}
 	tags := []string{"tokens"}
 
 	type listOut struct {
@@ -86,23 +87,16 @@ func (s *Service) Register(a huma.API) {
 		out := &listOut{}
 		out.Body.Tokens = make([]Token, len(ks))
 		for i, k := range ks {
-			out.Body.Tokens[i] = toToken(k)
+			out.Body.Tokens[i] = ToToken(k)
 		}
 		return out, nil
 	})
 
 	type createIn struct {
-		Body struct {
-			Name          string   `json:"name" minLength:"1" maxLength:"100"`
-			ExpiresInDays int      `json:"expiresInDays,omitempty" minimum:"1" maximum:"365" doc:"Default 90."`
-			Scopes        []string `json:"scopes,omitempty" enum:"read,propose" uniqueItems:"true" doc:"read reads; propose proposes findings and reports problems. Default read."`
-		}
+		Body NewToken
 	}
 	type createOut struct {
-		Body struct {
-			Token Token  `json:"token"`
-			Value string `json:"value" doc:"The token value. It shows only in this response."`
-		}
+		Body CreatedToken
 	}
 	huma.Register(a, huma.Operation{
 		OperationID: "createToken", Method: http.MethodPost, Path: "/api/v1/tokens", Tags: tags,
@@ -110,24 +104,11 @@ func (s *Service) Register(a huma.API) {
 		Description: "The token has your role, your visible set and its scopes. It expires after 90 days by default, at most 365.",
 		Middlewares: mw, DefaultStatus: http.StatusCreated,
 	}, func(ctx context.Context, in *createIn) (*createOut, error) {
-		days := in.Body.ExpiresInDays
-		if days == 0 {
-			days = DefaultDays
-		}
-		exp := s.now().Add(time.Duration(days) * 24 * time.Hour)
-		user := api.Caller(ctx).User
-		k, value, err := s.Keys.Create(ctx, user, apikeys.CreateInput{UserID: user.ID, Name: in.Body.Name, ExpiresAt: &exp,
-			Scopes: strings.Join(in.Body.Scopes, " ")})
+		c, err := s.Create(ctx, api.Caller(ctx).User, in.Body, nil)
 		if err != nil {
-			return nil, api.FromAuth(err)
+			return nil, err
 		}
-		if err := audit.Write(ctx, s.Pool, audit.Entry{Action: "token.create", Target: "token:" + k.ID,
-			Details: map[string]any{"name": k.Name, "expiresAt": exp, "scopes": k.ScopeList()}}); err != nil {
-			return nil, api.Internal(err)
-		}
-		out := &createOut{}
-		out.Body.Token, out.Body.Value = toToken(*k), value
-		return out, nil
+		return &createOut{Body: c}, nil
 	})
 
 	huma.Register(a, huma.Operation{
@@ -149,4 +130,40 @@ func (s *Service) Register(a huma.API) {
 		}
 		return nil, nil
 	})
+}
+
+// NewToken is the body of a token create.
+type NewToken struct {
+	Name          string   `json:"name" minLength:"1" maxLength:"100"`
+	ExpiresInDays int      `json:"expiresInDays,omitempty" minimum:"1" maximum:"365" doc:"Default 90."`
+	Scopes        []string `json:"scopes,omitempty" enum:"read,propose" uniqueItems:"true" doc:"read reads; propose proposes findings and reports problems. Default read."`
+}
+
+// CreatedToken is a new token with its value.
+type CreatedToken struct {
+	Token Token  `json:"token"`
+	Value string `json:"value" doc:"The token value. It shows only in this response."`
+}
+
+// Create creates a token that owner owns and writes the audit entry.
+// details adds fields to the audit entry. It returns an API error.
+func (s *Service) Create(ctx context.Context, owner *store.User, in NewToken, details map[string]any) (CreatedToken, error) {
+	days := in.ExpiresInDays
+	if days == 0 {
+		days = DefaultDays
+	}
+	exp := s.now().Add(time.Duration(days) * 24 * time.Hour)
+	k, value, err := s.Keys.Create(ctx, owner, apikeys.CreateInput{UserID: owner.ID, Name: in.Name, ExpiresAt: &exp,
+		Scopes: strings.Join(in.Scopes, " ")})
+	if err != nil {
+		return CreatedToken{}, api.FromAuth(err)
+	}
+	d := map[string]any{"name": k.Name, "expiresAt": exp, "scopes": k.ScopeList()}
+	for key, v := range details {
+		d[key] = v
+	}
+	if err := audit.Write(ctx, s.Pool, audit.Entry{Action: "token.create", Target: "token:" + k.ID, Details: d}); err != nil {
+		return CreatedToken{}, api.Internal(err)
+	}
+	return CreatedToken{Token: ToToken(*k), Value: value}, nil
 }

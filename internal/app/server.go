@@ -165,8 +165,12 @@ func (s *Server) services() error {
 	s.settings = &settings.Service{Pool: s.pool, Now: s.now, Defs: []settings.Def{settings.SMTP, Retention, syncer.Rules, syncer.Attachments, claims.PrioritySetting, resolve.TermSetting,
 		pages.Setting, design.Setting, signIn, agentsSetting}}
 	s.mailer = &settings.Mailer{Service: s.settings, Secrets: s.secrets}
+	s.tokens = &tokens.Service{Pool: s.pool, Keys: s.auth.Keys, Now: s.now}
 	s.users = &users.Service{Pool: s.pool, Auth: s.auth, BaseURL: s.cfg.BaseURL, SetupToken: s.cfg.SetupToken, Now: s.now, Mail: s.mailer.Send,
-		AdminStatus: s.sso.AdminStatus}
+		AdminStatus: s.sso.AdminStatus, Tokens: s.tokens}
+	// The service account hooks run first: a service account never reaches
+	// the directory record of an SSO sign-in.
+	s.users.Install(s.auth)
 	s.sso.Install(s.auth)
 	s.models = &models.Gateway{Pool: s.pool, Secrets: s.secrets, Outbound: s.cfg.Outbound, Now: s.now}
 	s.sync = &syncer.Service{Pool: s.pool, Secrets: s.secrets, Outbound: s.cfg.Outbound, Log: s.log, Now: s.now, Metrics: syncer.NewMetrics(),
@@ -185,7 +189,6 @@ func (s *Server) services() error {
 		Apply: map[string]resolve.ApplyFunc{"term_edit": s.registry.ApplyTermEdit, "new_term": s.registry.ApplyNewTerm,
 			"correction": s.review.ApplyCorrection}, CreateSystem: s.registry.CreateSystem}
 	s.review.Resolve = s.resolve
-	s.tokens = &tokens.Service{Pool: s.pool, Keys: s.auth.Keys, Now: s.now}
 	s.pages = &pages.Service{Pool: s.pool, Models: s.models, Entities: s.entities, Vocab: s.vocab, Extract: s.extract, Log: s.log, Now: s.now}
 	s.design = &design.Service{Pool: s.pool, Models: s.models, Entities: s.entities, Vocab: s.vocab, Resolve: s.resolve, Log: s.log, Now: s.now}
 	s.resolve.Apply["design_edit"] = s.design.ApplyEdit

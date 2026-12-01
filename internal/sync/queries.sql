@@ -252,14 +252,17 @@ SELECT DISTINCT entity_id FROM entity_sources WHERE connection_id = @id;
 SELECT coalesce(EXISTS (SELECT 1 FROM connections c WHERE c.id = @id AND c.owner_id = @user_id::uuid)
     OR EXISTS (SELECT 1 FROM connection_visibility v JOIN groups g ON g.id = v.group_id
                WHERE v.connection_id = @id
-                 AND (g.builtin OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = @user_id::uuid))),
+                 AND ((g.builtin AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = @user_id::uuid))
+                      OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = @user_id::uuid))),
     false)::boolean AS reads;
 
 -- name: MemberGroups :many
--- The groups of ids that hold the user. Everyone holds every user.
+-- The groups of ids that hold the user. Everyone holds every user that is
+-- not a service account.
 SELECT g.id FROM groups g
 WHERE g.id = ANY(@ids::bigint[])
-  AND (g.builtin OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = @user_id));
+  AND ((g.builtin AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = @user_id))
+       OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = @user_id));
 
 -- name: DemoConnections :many
 -- The connections of the demo: those that setup created with the demo

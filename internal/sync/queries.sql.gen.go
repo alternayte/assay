@@ -1195,7 +1195,8 @@ func (q *Queries) MatchPage(ctx context.Context, arg MatchPageParams) (MatchPage
 const memberGroups = `-- name: MemberGroups :many
 SELECT g.id FROM groups g
 WHERE g.id = ANY($1::bigint[])
-  AND (g.builtin OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2))
+  AND ((g.builtin AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = $2))
+       OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2))
 `
 
 type MemberGroupsParams struct {
@@ -1203,7 +1204,8 @@ type MemberGroupsParams struct {
 	UserID string
 }
 
-// The groups of ids that hold the user. Everyone holds every user.
+// The groups of ids that hold the user. Everyone holds every user that is
+// not a service account.
 func (q *Queries) MemberGroups(ctx context.Context, arg MemberGroupsParams) ([]int64, error) {
 	rows, err := q.db.Query(ctx, memberGroups, arg.Ids, arg.UserID)
 	if err != nil {
@@ -1395,7 +1397,8 @@ const readsConnection = `-- name: ReadsConnection :one
 SELECT coalesce(EXISTS (SELECT 1 FROM connections c WHERE c.id = $1 AND c.owner_id = $2::uuid)
     OR EXISTS (SELECT 1 FROM connection_visibility v JOIN groups g ON g.id = v.group_id
                WHERE v.connection_id = $1
-                 AND (g.builtin OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2::uuid))),
+                 AND ((g.builtin AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = $2::uuid))
+                      OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2::uuid))),
     false)::boolean AS reads
 `
 

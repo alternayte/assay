@@ -1,6 +1,6 @@
 // Package users holds the first setup, invites, roles, deactivation, password
-// reset links and groups. auth-all stores the users. Assay owns the invites,
-// the reset links and the groups.
+// reset links, groups and service accounts. auth-all stores the users. Assay
+// owns the invites, the reset links, the groups and the service account rows.
 package users
 
 import (
@@ -19,6 +19,7 @@ import (
 	"github.com/alternayte/assay/internal/api"
 	"github.com/alternayte/assay/internal/audit"
 	"github.com/alternayte/assay/internal/auth"
+	"github.com/alternayte/assay/internal/tokens"
 )
 
 const (
@@ -43,6 +44,8 @@ type Service struct {
 	// AdminStatus runs after an admin deactivates or reactivates a user.
 	// The directory sync then leaves the state of the admin in place.
 	AdminStatus func(ctx context.Context, userID string) error
+	// Tokens creates the access tokens of service accounts.
+	Tokens *tokens.Service
 }
 
 func (s *Service) now() time.Time {
@@ -59,10 +62,11 @@ type UserRecord struct {
 	Name      string    `json:"name"`
 	Role      string    `json:"role" enum:"member,reviewer,admin"`
 	Status    string    `json:"status" enum:"active,deactivated"`
+	Kind      string    `json:"kind" enum:"person,service" doc:"service is a service account. It cannot sign in."`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-func toUser(id, email, name, role string, disabled *time.Time, created time.Time) UserRecord {
+func toUser(id, email, name, role string, disabled *time.Time, created time.Time, service bool) UserRecord {
 	if role == "" {
 		role = auth.RoleMember
 	}
@@ -70,7 +74,11 @@ func toUser(id, email, name, role string, disabled *time.Time, created time.Time
 	if disabled != nil {
 		status = "deactivated"
 	}
-	return UserRecord{ID: id, Email: email, Name: name, Role: role, Status: status, CreatedAt: created}
+	kind := "person"
+	if service {
+		kind = "service"
+	}
+	return UserRecord{ID: id, Email: email, Name: name, Role: role, Status: status, Kind: kind, CreatedAt: created}
 }
 
 // newToken returns a random token and its hash.
@@ -99,6 +107,7 @@ func (s *Service) Register(a huma.API) {
 	s.registerInvites(a)
 	s.registerResets(a)
 	s.registerGroups(a)
+	s.registerServiceAccounts(a)
 }
 
 type userOutput struct {
@@ -123,8 +132,12 @@ func (s *Service) registerUsers(a huma.API) {
 		Summary: "Get the current user", Middlewares: huma.Middlewares{api.Require(auth.RoleMember)},
 	}, func(ctx context.Context, _ *struct{}) (*userOutput, error) {
 		p := api.Caller(ctx)
-		u := p.User
-		return &userOutput{Body: toUser(u.ID, u.Email, u.DisplayName, api.Role(p), u.DisabledAt, u.CreatedAt)}, nil
+		u, err := s.user(ctx, p.User.ID)
+		if err != nil {
+			return nil, err
+		}
+		u.Role = api.Role(p)
+		return &userOutput{Body: u}, nil
 	})
 
 	huma.Register(a, huma.Operation{
@@ -138,7 +151,7 @@ func (s *Service) registerUsers(a huma.API) {
 		out := &usersOutput{}
 		out.Body.Users = make([]UserRecord, 0, len(rows))
 		for _, r := range rows {
-			out.Body.Users = append(out.Body.Users, toUser(r.ID, r.Email, r.DisplayName, r.Role, r.DisabledAt, r.CreatedAt))
+			out.Body.Users = append(out.Body.Users, toUser(r.ID, r.Email, r.DisplayName, r.Role, r.DisabledAt, r.CreatedAt, r.Service))
 		}
 		return out, nil
 	})
@@ -153,7 +166,7 @@ func (s *Service) registerUsers(a huma.API) {
 		OperationID: "setUserRole", Method: http.MethodPut, Path: "/api/v1/users/{id}/role", Tags: []string{"users"},
 		Summary: "Change the role of a user", Middlewares: admin,
 	}, func(ctx context.Context, in *roleInput) (*userOutput, error) {
-		before, err := s.user(ctx, in.ID)
+		before, err := s.person(ctx, in.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -225,7 +238,20 @@ func (s *Service) user(ctx context.Context, id string) (UserRecord, error) {
 	if err != nil {
 		return UserRecord{}, api.Internal(err)
 	}
-	return toUser(r.ID, r.Email, r.DisplayName, r.Role, r.DisabledAt, r.CreatedAt), nil
+	return toUser(r.ID, r.Email, r.DisplayName, r.Role, r.DisabledAt, r.CreatedAt, r.Service), nil
+}
+
+// errService refuses a sign-in path for a service account.
+var errService = api.Problem(http.StatusConflict, "service_account",
+	"This is a service account. It cannot sign in, and its role is member.")
+
+// person returns a user that is not a service account.
+func (s *Service) person(ctx context.Context, id string) (UserRecord, error) {
+	u, err := s.user(ctx, id)
+	if err == nil && u.Kind == "service" {
+		return u, errService
+	}
+	return u, err
 }
 
 func ptr[T any](v T) *T { return &v }

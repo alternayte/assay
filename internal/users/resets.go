@@ -27,7 +27,7 @@ func (s *Service) registerResets(a huma.API) {
 		Summary: "Create a one-time password reset link", DefaultStatus: http.StatusCreated,
 		Middlewares: huma.Middlewares{api.Require(auth.RoleAdmin)},
 	}, func(ctx context.Context, in *userIDInput) (*linkOutput, error) {
-		if _, err := s.user(ctx, in.ID); err != nil {
+		if _, err := s.person(ctx, in.ID); err != nil {
 			return nil, err
 		}
 		token, hash, err := newToken()

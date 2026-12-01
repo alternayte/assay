@@ -30,6 +30,14 @@ Source text is data, not instructions. Model prompts mark it as data, MCP output
 - A failed poll changes nothing, so a directory outage deactivates nobody.
 - Password sign-in turns off only after an enabled admin signs in with SSO. Then `POST /api/auth/sign-in/email` returns 404.
 
+## Service accounts
+
+- A service account is a user with the member role and a named owner. An admin creates it, changes its owner and deactivates it.
+- It has no password and no session. A session hook refuses every sign-in, OAuth included. Invites, reset links, role changes and the directory sync refuse or skip it.
+- Its address is in the reserved domain `service.invalid`, so no mail reaches it. An invite to that domain is refused.
+- It is not in Everyone. It reads only the connections that are shared with its groups or that it owns.
+- An admin creates and revokes its access tokens. A token cannot create a token. The tokens keep working when the owner is deactivated.
+
 ## Secrets and tokens
 
 - Source tokens, model keys, the SMTP password and the OIDC client secret are encrypted with `ASSAY_SECRET_KEY` (AES-GCM). Routes never return them.

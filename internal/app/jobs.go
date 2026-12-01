@@ -97,7 +97,8 @@ func (s *Server) newRiver() (*river.Client[pgx.Tx], error) {
 	river.AddWorker(workers, &sso.Worker{S: s.sso})
 	river.AddWorker(workers, &agents.KeyWorker{S: s.agents})
 	s.sync.Workers(workers)
-	river.AddWorker(workers, &content.EmbedWorker{E: s.embedder})
+	river.AddWorker(workers, &content.EmbedPlanWorker{E: s.embedder})
+	river.AddWorker(workers, &content.EmbedRangeWorker{E: s.embedder})
 	river.AddWorker(workers, &content.ChunkHashWorker{Pool: s.pool})
 	river.AddWorker(workers, &extract.Worker{S: s.extract})
 	river.AddWorker(workers, &extract.ConnectionWorker{S: s.extract})
@@ -119,7 +120,8 @@ func (s *Server) newRiver() (*river.Client[pgx.Tx], error) {
 		// Syncs, embedding, extraction and design have their own queues, so
 		// that the bulk of one never holds the others back. The sync
 		// workers work run and part jobs: more processes run more parts.
-		// The embed workers work the shards of the cluster.
+		// The embed workers work the range jobs of the plan: more
+		// processes embed more ranges at once.
 		cfg.Queues = map[string]river.QueueConfig{
 			river.QueueDefault: {MaxWorkers: orDefault(s.cfg.JobWorkers, 10)},
 			syncer.Queue:       {MaxWorkers: orDefault(s.cfg.SyncWorkers, 4)},

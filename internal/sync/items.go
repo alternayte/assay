@@ -105,6 +105,7 @@ func (s *Service) SyncItems(ctx context.Context, connectionID int64, ids, repos 
 		slices.Sort(ids)
 		s.fetchTargets(ctx, conn, k, tg, slices.Compact(ids), st)
 	}
+	s.planEmbed(ctx, st, counts{})
 	c := st.counts()
 	if s.Metrics != nil {
 		s.Metrics.Items.WithLabelValues("created").Add(float64(c.Created))

@@ -31,10 +31,9 @@ func (c *countTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Tr
 
 func (*countTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// TestSCN_SRC_005_EmbedLoopRate embeds 6,400 chunks in 4 shards with the
-// fake model, and counts the count(*) statements of the loop: one exact
-// count at the start of shard 0 and one at activation, none between
-// batches.
+// TestSCN_SRC_005_EmbedLoopRate embeds 6,400 chunks in ranges of 64 with
+// the fake model, and counts the count(*) statements of the loop: one exact
+// count at the start and one at activation, none between batches.
 func TestSCN_SRC_005_EmbedLoopRate(t *testing.T) {
 	db := testkit.DB(t)
 	env := testkit.StartOn(t, db)
@@ -55,7 +54,7 @@ func TestSCN_SRC_005_EmbedLoopRate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	e := &content.Embedder{Pool: pool, Models: env.Server.Models(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Shards: 4}
+	e := &content.Embedder{Pool: pool, Models: env.Server.Models(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
 	start := time.Now()
 	if err := e.Run(t.Context()); err != nil {

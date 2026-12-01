@@ -11,7 +11,7 @@ A source system can tell Assay that an item changed. Assay then reads only that 
 - Jira Cloud and Confluence Cloud are out — Confluence Cloud has no admin webhooks, and Jira Cloud signs only webhooks that an app registers.
 - A webhook body only names items. The endpoint maps the event to item IDs: GitHub `push` to the changed paths of the default branch, `pull_request` and `issues` to their items; Azure DevOps `git.push`, `git.pullrequest.*` and `workitem.*`; Jira `jira:issue_*` and `comment_*` to the issue key; Confluence `page_*` to the page ID. Other events return 202 and do nothing.
 - The endpoint never stores the body. It reads each named item again from the source with the connector `Fetch` — the source stays the only truth, and a forged body can only cause a read.
-- The endpoint inserts a River job `sync_items` on the sync queue with the connection ID and at most 100 item IDs, and returns 202. The job calls `fetchOne` for each ID — a full sync run can take hours, and a webhook must not wait behind it.
+- The endpoint inserts a River job `sync_items` on the `sync_control` queue with the connection ID and at most 100 item IDs, and returns 202. The job calls `fetchOne` for each ID — a full sync run can take hours, and a webhook must not wait behind it.
 - The job uses the rate limit and concurrency of the connection, and a paused connection drops the job — pause stops every read of the source.
 - `sync_items` is unique by its args for 1 minute — a source that sends one event per field change then causes one read.
 - A deleted item from a delete event becomes a tombstone only when `Fetch` returns 404.

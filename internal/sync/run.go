@@ -33,12 +33,18 @@ type RunArgs struct {
 // Kind is the River job kind.
 func (RunArgs) Kind() string { return "sync_run" }
 
-// Queue is the River queue of sync jobs. Model jobs use the default queue.
+// Queue is the River queue of the part jobs. Model jobs use the default
+// queue.
 const Queue = "sync"
+
+// ControlQueue is the River queue of the short sync jobs: the schedule, the
+// split of each run and the webhook reads. A part can hold its worker for
+// hours, so these jobs must not wait behind the parts.
+const ControlQueue = "sync_control"
 
 // InsertOpts keeps one job per run.
 func (RunArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: Queue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true}}
+	return river.InsertOpts{Queue: ControlQueue, MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true}}
 }
 
 // RunWorker splits sync runs into parts.
@@ -113,7 +119,7 @@ func (s *Service) Workers(ws *river.Workers) {
 // PeriodicJobs returns the periodic sync jobs.
 func (s *Service) PeriodicJobs() []*river.PeriodicJob {
 	return []*river.PeriodicJob{river.NewPeriodicJob(river.PeriodicInterval(time.Minute), func() (river.JobArgs, *river.InsertOpts) {
-		return ScheduleArgs{}, &river.InsertOpts{Queue: Queue, UniqueOpts: river.UniqueOpts{ByPeriod: time.Minute}}
+		return ScheduleArgs{}, &river.InsertOpts{Queue: ControlQueue, UniqueOpts: river.UniqueOpts{ByPeriod: time.Minute}}
 	}, &river.PeriodicJobOpts{RunOnStart: true, ID: "sync_schedule"})}
 }
 

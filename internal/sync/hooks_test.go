@@ -80,7 +80,7 @@ func pushBody(files ...string) []byte {
 func itemJobs(t *testing.T, env *testkit.Env, conn int64) [][]string {
 	t.Helper()
 	rows, err := env.Server.Pool().Query(t.Context(),
-		"SELECT args FROM river_job WHERE kind = 'sync_items' AND queue = 'sync' AND (args->>'connection_id')::bigint = $1 ORDER BY id", conn)
+		"SELECT args FROM river_job WHERE kind = 'sync_items' AND queue = 'sync_control' AND (args->>'connection_id')::bigint = $1 ORDER BY id", conn)
 	if err != nil {
 		t.Fatal(err)
 	}

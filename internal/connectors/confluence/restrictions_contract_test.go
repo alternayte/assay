@@ -15,7 +15,7 @@ import (
 	"github.com/alternayte/assay/internal/testkit"
 )
 
-func TestSCN_CON_027_RestrictedPagesAreSkipped(t *testing.T) {
+func TestSCN_CON_026_RestrictedPagesAreSkipped(t *testing.T) {
 	src, base := testkit.FakeSources(t)
 	// 1001 has a read restriction. Its children 1002 and 1009 inherit it,
 	// and so do the attachments of 1009.

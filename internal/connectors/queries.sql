@@ -7,8 +7,9 @@ ON CONFLICT (connection_id) DO UPDATE SET next_at = greatest(r.next_at, now()) +
 RETURNING (extract(epoch FROM r.next_at - now()) - @every::float8)::float8 AS wait;
 
 -- name: HeldFor :one
--- The seconds until the hold of a connection ends, or 0.
-SELECT greatest(extract(epoch FROM held_until - now()), 0)::float8 AS held
+-- The seconds until the hold of a connection ends, or 0. PostgreSQL 16
+-- cannot subtract the '-infinity' default, so the hold is clamped first.
+SELECT extract(epoch FROM greatest(held_until, now()) - now())::float8 AS held
 FROM connection_rates WHERE connection_id = @connection_id;
 
 -- name: HoldRate :exec

@@ -113,7 +113,7 @@ For a proxy that inspects TLS, put the CA certificates in `ASSAY_EXTRA_CA_PEM` (
 
 A sync or reconcile run splits into parts, one per scope unit: a Confluence space, a Jira project, a repository or the Backstage catalog. Each part is a job, and any worker runs it. Each part keeps its own cursor, so a slow space does not hold back a fast one. A part that fails makes the run fail, and the other parts keep their progress. The run history shows each part and the worker that ran it.
 
-The connection setting **Parts at the same time** (`parallelParts`, 1 to 32, 4 by default) sets how many parts of one connection run at once, across all workers. The rate setting of a connection holds across all workers too: each request takes the next free slot in the database. When the source answers with `Retry-After`, every worker waits for that time.
+The connection setting **Parts at the same time** (`parallelParts`, 1 to 32, 4 by default) sets how many parts of one connection run at once, across all workers. The connections share the `sync` workers: when a connection already runs a part, its next part waits while another connection waits with fewer running parts. The rate setting of a connection holds across all workers too: each request takes the next free slot in the database. When the source answers with `Retry-After`, every worker waits for that time.
 
 Jobs run on seven queues. Each queue has its own workers in each worker process, so that the bulk of one queue never holds the others back.
 

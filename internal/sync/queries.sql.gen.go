@@ -1226,6 +1226,36 @@ func (q *Queries) MemberGroups(ctx context.Context, arg MemberGroupsParams) ([]i
 	return items, nil
 }
 
+const otherConnectionWaits = `-- name: OtherConnectionWaits :one
+SELECT EXISTS (
+    SELECT 1 FROM (
+        SELECT r.connection_id,
+            count(*) FILTER (WHERE p.status = 'running') AS running,
+            count(*) FILTER (WHERE p.status = 'queued') AS queued
+        FROM sync_parts p JOIN sync_runs r ON r.id = p.run_id
+        WHERE p.status IN ('queued', 'running') AND r.status IN ('queued', 'running')
+            AND r.connection_id <> $1::bigint
+        GROUP BY r.connection_id
+    ) s JOIN connections c ON c.id = s.connection_id
+    WHERE c.status = 'active' AND s.queued > 0
+        AND s.running < $2::bigint AND s.running < c.parallel_parts
+)
+`
+
+type OtherConnectionWaitsParams struct {
+	ConnectionID int64
+	Running      int64
+}
+
+// Another active connection has a queued part of an unfinished run and runs
+// fewer parts than @running and than its own parallel_parts.
+func (q *Queries) OtherConnectionWaits(ctx context.Context, arg OtherConnectionWaitsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, otherConnectionWaits, arg.ConnectionID, arg.Running)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const partCursor = `-- name: PartCursor :one
 SELECT cursor FROM connection_cursors WHERE connection_id = $1 AND part = $2
 `

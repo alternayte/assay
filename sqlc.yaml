@@ -2,7 +2,7 @@ version: "2"
 sql:
   - &pkg
     engine: postgresql
-    schema: [internal/auth/schema, internal/app/migrations]
+    schema: [internal/app/sqlc, internal/auth/schema, internal/app/migrations]
     queries: internal/audit/queries.sql
     gen:
       go: &go

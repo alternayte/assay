@@ -2,6 +2,8 @@
 
 A connection is one configured source system with a token, a scope and a visibility. Admins create connections in Settings, Connections. The wizard tests the token, shows the user and a sample count, and lists the scopes live.
 
+Assay checks visibility per connection, not per item. Give each connection a token that reads only what its groups may see. A token of a service account in the source with access to the shared scope only is the safest choice.
+
 Connectors are read-only. The connector HTTP client sends only GET and HEAD requests, only to the host of the connection, and follows no redirect to another host. A Cloud connection with a scoped token also sends to `api.atlassian.com`. A Teams connection also sends one POST to the token endpoint of its Entra ID tenant, because Microsoft Graph has no other way to give an app-only token. Use a token with read access only.
 
 ## Sources
@@ -145,6 +147,7 @@ The extract model finds more claims in the text. See [models.md](models.md).
 - **Reconciliation** lists all IDs in scope, every 24 hours by default. It deletes the items that no longer exist and records the permissions check time.
 - Admins start a sync or a reconciliation from the connection page. The page shows the last and next sync, the counts, the errors and the run history.
 - A 401 or 403 pauses the connection and hides its content at once. After you fix the token and resume, the content shows again after a successful reconciliation.
+- A restricted item is skipped with the reason `restricted` in the run history. On Confluence, that is a page with a read restriction on the page or on one of its ancestors, and the attachments of that page. On Jira, that is an issue with a security level. A stored item that becomes restricted is deleted at the next sync that reads it, or at the next reconciliation.
 - Purge deletes all data of a connection.
 
 Connectors obey the rate limits of the connection (default 4 concurrent requests and 5 per second), `Retry-After`, and back off with jitter.
@@ -175,4 +178,4 @@ The URL starts with `ASSAY_BASE_URL`. The source system must reach this URL. Whe
 
 ## Visibility
 
-A new connection is visible only to its owner, the admin who creates it. To share it, add groups on the connection page and confirm. Everyone is the built-in group of all active users. Every content query filters by the visible set of the reader. See [security.md](security.md).
+A new connection is visible only to its owner, the admin who creates it. To share it, add groups on the connection page and confirm. The confirmation says that all members of the groups can read the scope in the source. Assay does not read the space, project or repository permissions of the source. Everyone is the built-in group of all active users. Every content query filters by the visible set of the reader. See [security.md](security.md).

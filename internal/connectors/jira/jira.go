@@ -263,9 +263,15 @@ func (k *Connector) Changed(ctx context.Context, part connectors.Part, since tim
 	})
 }
 
-// ListIDs lists all issue keys of a project in scope.
+// ListIDs lists the issue keys of a project in scope without a security
+// level. A stored issue that gained a level without an edit is then gone,
+// and the reconciliation tombstones it.
 func (k *Connector) ListIDs(ctx context.Context, part connectors.Part, fn func(string) error) error {
-	return k.search(ctx, k.jql([]string{part.Key}), "key", func(key, _ string) error { return fn(key) })
+	jql := "level is EMPTY"
+	if q := k.jql([]string{part.Key}); q != "" {
+		jql = q + " AND " + jql
+	}
+	return k.search(ctx, jql, "key", func(key, _ string) error { return fn(key) })
 }
 
 // PartOf returns the project of an issue. An issue of a project outside the
@@ -407,7 +413,7 @@ type fields struct {
 	Updated string `json:"updated"`
 }
 
-var fieldList = "summary,description,issuetype,status,priority,assignee,reporter,labels,components,fixVersions,duedate,parent,issuelinks,created,updated"
+var fieldList = "summary,description,issuetype,status,priority,assignee,reporter,labels,components,fixVersions,duedate,parent,issuelinks,created,updated,security"
 
 // Fetch reads one issue with its comments, oldest first up to the comment
 // cap, and the History section of its status, assignee and fix version
@@ -421,6 +427,11 @@ func (k *Connector) Fetch(ctx context.Context, key string) (*content.Item, error
 	}
 	if err := k.c.GetJSON(ctx, k.api()+"/issue/"+url.PathEscape(key), q, &raw); err != nil {
 		return nil, err
+	}
+	// An issue with a security level is restricted below the scope of the
+	// connection. Assay cannot check its readers, so it skips the issue.
+	if sec := raw.Fields["security"]; len(sec) > 0 && string(sec) != "null" {
+		return nil, &connectors.SkipError{Reason: "restricted"}
 	}
 	comments, total, err := k.comments(ctx, key)
 	if err != nil {

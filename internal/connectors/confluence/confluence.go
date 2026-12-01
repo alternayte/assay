@@ -44,6 +44,9 @@ type Connector struct {
 	// pages are the page IDs of each part that are stored or listed in
 	// this run. An attachment is read only when its page is one of them.
 	pages map[string]map[string]bool
+	// own holds whether a page has a read restriction of its own, and
+	// blocked whether the page or an ancestor has one.
+	own, blocked map[string]bool
 }
 
 type spaceRef struct{ Key, Name string }
@@ -57,7 +60,8 @@ func New(c *connectors.Client, scope json.RawMessage, rules connectors.Rules, li
 			return nil, fmt.Errorf("confluence: the scope is not valid: %w", err)
 		}
 	}
-	return &Connector{c: c, scope: s, rules: rules, limits: limits, pages: map[string]map[string]bool{}}, nil
+	return &Connector{c: c, scope: s, rules: rules, limits: limits, pages: map[string]map[string]bool{},
+		own: map[string]bool{}, blocked: map[string]bool{}}, nil
 }
 
 // NewCloud returns a connector for Confluence Cloud. The client base URL is
@@ -118,7 +122,7 @@ type searchPage struct {
 }
 
 // pageExpand is the expansion of a whole page.
-const pageExpand = "body.storage,version,ancestors,metadata.labels,space,history"
+const pageExpand = "body.storage,version,ancestors,metadata.labels,space,history," + restrictionExpand
 
 // Validate checks the token and counts the pages in scope.
 func (k *Connector) Validate(ctx context.Context) (connectors.Validation, error) {
@@ -296,6 +300,14 @@ func (k *Connector) Changed(ctx context.Context, part connectors.Part, since tim
 	err := k.search(ctx, cql, pageExpand, 50, func(p *pageJSON) error {
 		t, _ := time.Parse(time.RFC3339, p.Version.When)
 		r := connectors.Ref{ID: p.ID, Updated: t, Version: revision(p.Version.Number)}
+		restricted, err := k.listedRestricted(ctx, p)
+		if err != nil {
+			return err
+		}
+		if restricted {
+			r.Skip = "restricted"
+			return fn(r)
+		}
 		if k.limits.MaxItemBytes > 0 && len(p.Body.Storage.Value) > k.limits.MaxItemBytes {
 			r.Skip = "too_large"
 			return fn(r)
@@ -314,11 +326,17 @@ func (k *Connector) Changed(ctx context.Context, part connectors.Part, since tim
 	return k.changedAttachments(ctx, part, since, fn)
 }
 
-// ListIDs lists all page IDs of a space in scope, then the IDs of the
-// attachments of those pages.
+// ListIDs lists the page IDs of a space in scope without a read
+// restriction, then the IDs of the attachments of those pages. A stored
+// page that got a restriction without an edit is then gone, and the
+// reconciliation tombstones it with its attachments.
 func (k *Connector) ListIDs(ctx context.Context, part connectors.Part, fn func(string) error) error {
 	pages := map[string]bool{}
-	err := k.search(ctx, k.cql([]string{part.Key}), "", 100, func(p *pageJSON) error {
+	err := k.search(ctx, k.cql([]string{part.Key}), "ancestors,"+restrictionExpand, 100, func(p *pageJSON) error {
+		restricted, err := k.listedRestricted(ctx, p)
+		if err != nil || restricted {
+			return err
+		}
 		pages[p.ID] = true
 		return fn(p.ID)
 	})
@@ -392,7 +410,9 @@ type pageJSON struct {
 			Value string `json:"value"`
 		} `json:"storage"`
 	} `json:"body"`
-	Metadata struct {
+	// Restrictions is nil when the answer does not expand them.
+	Restrictions *pageRestrictions `json:"restrictions"`
+	Metadata     struct {
 		Labels struct {
 			Results []struct {
 				Name string `json:"name"`
@@ -432,6 +452,11 @@ func (k *Connector) Fetch(ctx context.Context, id string) (*content.Item, error)
 	q := url.Values{"expand": {pageExpand}}
 	if err := k.c.GetJSON(ctx, "/rest/api/content/"+url.PathEscape(id), q, &p); err != nil {
 		return nil, err
+	}
+	if restricted, err := k.listedRestricted(ctx, &p); err != nil {
+		return nil, err
+	} else if restricted {
+		return nil, &connectors.SkipError{Reason: "restricted"}
 	}
 	if k.limits.MaxItemBytes > 0 && len(p.Body.Storage.Value) > k.limits.MaxItemBytes {
 		return nil, &connectors.SkipError{Reason: "too_large"}
@@ -524,6 +549,11 @@ func (k *Connector) fetchCloud(ctx context.Context, id string) (*content.Item, e
 	})
 	if err != nil {
 		return nil, err
+	}
+	if restricted, err := k.restricted(ctx, p.ID, nil, p.ancestorIDs()); err != nil {
+		return nil, err
+	} else if restricted {
+		return nil, &connectors.SkipError{Reason: "restricted"}
 	}
 	return k.item(&p)
 }

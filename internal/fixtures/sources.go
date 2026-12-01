@@ -36,6 +36,8 @@ type Page struct {
 	Updated time.Time
 	Version int
 	Body    string // storage format
+	// Restricted gives the page a read restriction to one group.
+	Restricted bool
 }
 
 // Comment is a Jira comment.
@@ -80,7 +82,9 @@ type Issue struct {
 	Created     time.Time
 	Updated     time.Time
 	Description string // wiki markup
-	Comments    []Comment
+	// Security is the name of the security level of the issue, or "".
+	Security string
+	Comments []Comment
 	// History is the changelog, oldest first.
 	History []Change
 }
@@ -450,6 +454,25 @@ func (s *Sources) Page(id string) (Page, bool) {
 		return Page{}, false
 	}
 	return *p, true
+}
+
+// RestrictPage sets or removes the read restriction of a page. A
+// restriction is no edit: the version and the update time stay.
+func (s *Sources) RestrictPage(id string, restricted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.pages[id]; ok {
+		p.Restricted = restricted
+	}
+}
+
+// SecureIssue sets the security level of an issue without an edit.
+func (s *Sources) SecureIssue(key, level string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if is, ok := s.issues[key]; ok {
+		is.Security = level
+	}
 }
 
 // DeletePage removes a page.

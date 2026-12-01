@@ -2,7 +2,7 @@
 
 Assay is a self-hosted company intelligence platform. It connects the knowledge in your business and technical systems, such as Jira, Confluence, GitHub and Azure DevOps Server. Each fact links to the source passage that supports it.
 
-People use the web app: they ask questions, read knowledge pages and review what Assay proposes. AI agents use MCP and REST with the permissions of their user. Assay never shows content from a source that the reader cannot read.
+People use the web app: they ask questions, read knowledge pages and review what Assay proposes. AI agents use MCP and REST with the permissions of their user. Each connection has a visibility: its owner and the groups that it is shared with. Every query filters by it. Assay skips Confluence pages with a read restriction and Jira issues with a security level. It does not read other item permissions of the source, so give each connection a token that reads only what its groups may see.
 
 ![An answer with citations](docs/screenshots/ask.png)
 

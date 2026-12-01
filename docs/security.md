@@ -13,6 +13,19 @@ Each connection has an owner and zero or more groups. The visible set of a user 
 
 The leak suite of the build plants a canary word in a restricted space and checks every REST route, every MCP tool and every screen as a member: no response holds the canary.
 
+## Item permissions
+
+Visibility is per connection, not per item. Within a connection, every member of the shared groups sees every item that Assay stores. Give each connection a token that reads only what its groups may see.
+
+Assay does not store a restricted item, so no user sees it, the owner included:
+
+- A Confluence page with a read restriction on the page or on one of its ancestors, and the attachments of that page. The restrictions API does not return inherited restrictions, so Assay reads each ancestor.
+- A Jira issue with a security level.
+
+A sync that reads a stored item that became restricted deletes it at once. A restriction added without an edit deletes the item at the next reconciliation, because the reconciliation does not list restricted items. Assay does not read other item permissions, such as Jira permission schemes or repository access on GitHub, GitLab, Bitbucket and Azure DevOps. The token controls them.
+
+The leak suite plants a canary in a restricted page, in a child of that page and in an issue with a security level. No route or MCP tool returns it to any user.
+
 ## Sources
 
 Connectors are read-only. They send only GET and HEAD requests to the host of the connection and follow no redirect to another host. A 401 or 403 from a source pauses the connection and hides its content at once.

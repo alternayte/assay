@@ -99,11 +99,12 @@ func (q *Queries) DeleteUsageBefore(ctx context.Context, before time.Time) (int6
 }
 
 const endpointHeldFor = `-- name: EndpointHeldFor :one
-SELECT coalesce((SELECT greatest(extract(epoch FROM held_until - now()), 0)
+SELECT coalesce((SELECT extract(epoch FROM greatest(held_until, now()) - now())
                  FROM model_endpoint_rates WHERE endpoint_id = $1), 0)::float8 AS held
 `
 
-// The seconds until the hold of an endpoint ends, or 0.
+// The seconds until the hold of an endpoint ends, or 0. PostgreSQL 16
+// cannot subtract the '-infinity' default, so the hold is clamped first.
 func (q *Queries) EndpointHeldFor(ctx context.Context, endpointID int64) (float64, error) {
 	row := q.db.QueryRow(ctx, endpointHeldFor, endpointID)
 	var held float64

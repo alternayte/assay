@@ -10,11 +10,12 @@ import (
 )
 
 const heldFor = `-- name: HeldFor :one
-SELECT greatest(extract(epoch FROM held_until - now()), 0)::float8 AS held
+SELECT extract(epoch FROM greatest(held_until, now()) - now())::float8 AS held
 FROM connection_rates WHERE connection_id = $1
 `
 
-// The seconds until the hold of a connection ends, or 0.
+// The seconds until the hold of a connection ends, or 0. PostgreSQL 16
+// cannot subtract the '-infinity' default, so the hold is clamped first.
 func (q *Queries) HeldFor(ctx context.Context, connectionID int64) (float64, error) {
 	row := q.db.QueryRow(ctx, heldFor, connectionID)
 	var held float64

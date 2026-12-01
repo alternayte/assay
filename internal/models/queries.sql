@@ -106,8 +106,9 @@ ON CONFLICT (endpoint_id) DO UPDATE SET next_at = greatest(r.next_at, now()) + m
 RETURNING (extract(epoch FROM r.next_at - now()) - @every::float8)::float8 AS wait;
 
 -- name: EndpointHeldFor :one
--- The seconds until the hold of an endpoint ends, or 0.
-SELECT coalesce((SELECT greatest(extract(epoch FROM held_until - now()), 0)
+-- The seconds until the hold of an endpoint ends, or 0. PostgreSQL 16
+-- cannot subtract the '-infinity' default, so the hold is clamped first.
+SELECT coalesce((SELECT extract(epoch FROM greatest(held_until, now()) - now())
                  FROM model_endpoint_rates WHERE endpoint_id = @endpoint_id), 0)::float8 AS held;
 
 -- name: HoldEndpoint :exec

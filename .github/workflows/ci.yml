@@ -40,6 +40,35 @@ jobs:
           path: tmp/reports
           if-no-files-found: ignore
 
+  # PostgreSQL 16 is the oldest supported version; the gate runs on 17.
+  postgres-16:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: extractions/setup-just@v3
+        with:
+          just-version: 1.58.0
+      - name: Install web packages
+        run: cd web && bun install --frozen-lockfile
+      - name: Test
+        env:
+          ASSAY_TEST_POSTGRES_IMAGE: pgvector/pgvector:pg16
+        run: just test
+      - name: Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-postgres-16
+          path: tmp/reports
+          if-no-files-found: ignore
+
   # A chart that does not install is a release blocker.
   helm:
     runs-on: ubuntu-24.04

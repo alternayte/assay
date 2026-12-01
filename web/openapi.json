@@ -1404,48 +1404,6 @@
         ],
         "type": "object"
       },
-      "CreateInBody": {
-        "additionalProperties": false,
-        "properties": {
-          "$schema": {
-            "description": "A URL to the JSON Schema for this object.",
-            "examples": [
-              "https://example.com/api/v1/schemas/CreateInBody.json"
-            ],
-            "format": "uri",
-            "readOnly": true,
-            "type": "string"
-          },
-          "expiresInDays": {
-            "description": "Default 90.",
-            "format": "int64",
-            "maximum": 365,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "name": {
-            "maxLength": 100,
-            "minLength": 1,
-            "type": "string"
-          },
-          "scopes": {
-            "description": "read reads; propose proposes findings and reports problems. Default read.",
-            "items": {
-              "enum": [
-                "read",
-                "propose"
-              ],
-              "type": "string"
-            },
-            "type": "array",
-            "uniqueItems": true
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
       "CreateInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -1478,29 +1436,32 @@
         ],
         "type": "object"
       },
-      "CreateOutBody": {
+      "CreateInputBody1": {
         "additionalProperties": false,
         "properties": {
           "$schema": {
             "description": "A URL to the JSON Schema for this object.",
             "examples": [
-              "https://example.com/api/v1/schemas/CreateOutBody.json"
+              "https://example.com/api/v1/schemas/CreateInputBody1.json"
             ],
             "format": "uri",
             "readOnly": true,
             "type": "string"
           },
-          "token": {
-            "$ref": "#/components/schemas/Token"
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
           },
-          "value": {
-            "description": "The token value. It shows only in this response.",
+          "ownerId": {
+            "description": "An active person who answers for the service account.",
+            "format": "uuid",
             "type": "string"
           }
         },
         "required": [
-          "token",
-          "value"
+          "name",
+          "ownerId"
         ],
         "type": "object"
       },
@@ -1555,6 +1516,32 @@
           "createdBy",
           "createdAt",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "CreatedToken": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/CreatedToken.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Token"
+          },
+          "value": {
+            "description": "The token value. It shows only in this response.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "value"
         ],
         "type": "object"
       },
@@ -3917,6 +3904,30 @@
             "readOnly": true,
             "type": "string"
           },
+          "serviceAccounts": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccount"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "serviceAccounts"
+        ],
+        "type": "object"
+      },
+      "ListOutputBody3": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ListOutputBody3.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
           "settings": {
             "items": {
               "$ref": "#/components/schemas/Setting"
@@ -3929,13 +3940,13 @@
         ],
         "type": "object"
       },
-      "ListOutputBody3": {
+      "ListOutputBody4": {
         "additionalProperties": false,
         "properties": {
           "$schema": {
             "description": "A URL to the JSON Schema for this object.",
             "examples": [
-              "https://example.com/api/v1/schemas/ListOutputBody3.json"
+              "https://example.com/api/v1/schemas/ListOutputBody4.json"
             ],
             "format": "uri",
             "readOnly": true,
@@ -4293,6 +4304,48 @@
         ],
         "type": "object"
       },
+      "NewToken": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/NewToken.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expiresInDays": {
+            "description": "Default 90.",
+            "format": "int64",
+            "maximum": 365,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scopes": {
+            "description": "read reads; propose proposes findings and reports problems. Default read.",
+            "items": {
+              "enum": [
+                "read",
+                "propose"
+              ],
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "Node": {
         "additionalProperties": false,
         "properties": {
@@ -4441,6 +4494,28 @@
         "required": [
           "checks",
           "ok"
+        ],
+        "type": "object"
+      },
+      "OwnerInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/OwnerInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "ownerId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ownerId"
         ],
         "type": "object"
       },
@@ -6356,6 +6431,113 @@
         ],
         "type": "object"
       },
+      "ServiceAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://example.com/api/v1/schemas/ServiceAccount.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "description": "Generated in the domain service.invalid. No mail reaches it.",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceAccountGroup"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ServiceAccountOwner"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          },
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/Token"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "status",
+          "owner",
+          "groups",
+          "tokens",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountOwner": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "description": "The tokens of the service account keep working when the owner is deactivated.",
+            "enum": [
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "status"
+        ],
+        "type": "object"
+      },
       "Session": {
         "properties": {
           "createdAt": {
@@ -7757,6 +7939,14 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "description": "service is a service account. It cannot sign in.",
+            "enum": [
+              "person",
+              "service"
+            ],
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -7782,6 +7972,7 @@
           "name",
           "role",
           "status",
+          "kind",
           "createdAt"
         ],
         "type": "object"
@@ -8998,7 +9189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListOutputBody3"
+                  "$ref": "#/components/schemas/ListOutputBody4"
                 }
               }
             },
@@ -13762,6 +13953,270 @@
         ]
       }
     },
+    "/api/v1/service-accounts": {
+      "get": {
+        "description": "Token values never show again after create.",
+        "operationId": "listServiceAccounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListOutputBody2"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List service accounts",
+        "tags": [
+          "service accounts"
+        ]
+      },
+      "post": {
+        "description": "The service account has the member role, no password and no session. It is not in Everyone: add it to groups.",
+        "operationId": "createServiceAccount",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInputBody1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/service-accounts/{id}/deactivate": {
+      "post": {
+        "description": "Its access tokens stop working.",
+        "operationId": "deactivateServiceAccount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Deactivate a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/service-accounts/{id}/owner": {
+      "put": {
+        "operationId": "setServiceAccountOwner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change the owner of a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/service-accounts/{id}/tokens": {
+      "post": {
+        "description": "The service account owns the token, so the token keeps working when the owner is deactivated.",
+        "operationId": "createServiceAccountToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Create an access token for a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
+    "/api/v1/service-accounts/{id}/tokens/{tokenId}": {
+      "delete": {
+        "description": "The next request with the token gets 401.",
+        "operationId": "revokeServiceAccountToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tokenId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Revoke an access token of a service account",
+        "tags": [
+          "service accounts"
+        ]
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "operationId": "listSettings",
@@ -13770,7 +14225,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListOutputBody2"
+                  "$ref": "#/components/schemas/ListOutputBody3"
                 }
               }
             },
@@ -14372,7 +14827,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateInBody"
+                "$ref": "#/components/schemas/NewToken"
               }
             }
           },
@@ -14383,7 +14838,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CreateOutBody"
+                  "$ref": "#/components/schemas/CreatedToken"
                 }
               }
             },

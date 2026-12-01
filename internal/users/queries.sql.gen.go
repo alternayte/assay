@@ -91,7 +91,8 @@ JOIN connections c ON c.id = v.connection_id
 WHERE v.group_id = $1 AND c.owner_id IS DISTINCT FROM $2::uuid
   AND NOT EXISTS (SELECT 1 FROM connection_visibility o JOIN groups g ON g.id = o.group_id
                   WHERE o.connection_id = c.id AND o.group_id <> $1
-                    AND (g.builtin OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2::uuid)))
+                    AND ((g.builtin AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = $2::uuid))
+                         OR EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2::uuid)))
 `
 
 type GainedConnectionsParams struct {
@@ -155,10 +156,49 @@ func (q *Queries) GetInviteByHash(ctx context.Context, tokenHash []byte) (GetInv
 	return i, err
 }
 
+const getServiceAccount = `-- name: GetServiceAccount :one
+SELECT u.id, u.email, u.display_name, u.disabled_at, sa.created_at,
+       o.id AS owner_id, o.email AS owner_email, o.display_name AS owner_name, o.disabled_at AS owner_disabled_at
+FROM service_accounts sa
+JOIN auth_users u ON u.id = sa.user_id
+JOIN auth_users o ON o.id = sa.owner_id
+WHERE sa.user_id = $1
+`
+
+type GetServiceAccountRow struct {
+	ID              string
+	Email           string
+	DisplayName     string
+	DisabledAt      *time.Time
+	CreatedAt       time.Time
+	OwnerID         string
+	OwnerEmail      string
+	OwnerName       string
+	OwnerDisabledAt *time.Time
+}
+
+func (q *Queries) GetServiceAccount(ctx context.Context, userID string) (GetServiceAccountRow, error) {
+	row := q.db.QueryRow(ctx, getServiceAccount, userID)
+	var i GetServiceAccountRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.DisabledAt,
+		&i.CreatedAt,
+		&i.OwnerID,
+		&i.OwnerEmail,
+		&i.OwnerName,
+		&i.OwnerDisabledAt,
+	)
+	return i, err
+}
+
 const getUser = `-- name: GetUser :one
-SELECT id, email, display_name, role, disabled_at, created_at
-FROM auth_users
-WHERE id = $1
+SELECT u.id, u.email, u.display_name, u.role, u.disabled_at, u.created_at,
+       EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = u.id) AS service
+FROM auth_users u
+WHERE u.id = $1
 `
 
 type GetUserRow struct {
@@ -168,6 +208,7 @@ type GetUserRow struct {
 	Role        string
 	DisabledAt  *time.Time
 	CreatedAt   time.Time
+	Service     bool
 }
 
 func (q *Queries) GetUser(ctx context.Context, id string) (GetUserRow, error) {
@@ -180,6 +221,7 @@ func (q *Queries) GetUser(ctx context.Context, id string) (GetUserRow, error) {
 		&i.Role,
 		&i.DisabledAt,
 		&i.CreatedAt,
+		&i.Service,
 	)
 	return i, err
 }
@@ -264,11 +306,37 @@ func (q *Queries) InsertReset(ctx context.Context, arg InsertResetParams) (int64
 	return id, err
 }
 
+const insertServiceAccount = `-- name: InsertServiceAccount :exec
+INSERT INTO service_accounts (user_id, owner_id) VALUES ($1, $2)
+`
+
+type InsertServiceAccountParams struct {
+	UserID  string
+	OwnerID string
+}
+
+func (q *Queries) InsertServiceAccount(ctx context.Context, arg InsertServiceAccountParams) error {
+	_, err := q.db.Exec(ctx, insertServiceAccount, arg.UserID, arg.OwnerID)
+	return err
+}
+
+const isServiceAccount = `-- name: IsServiceAccount :one
+SELECT EXISTS (SELECT 1 FROM service_accounts WHERE user_id = $1)
+`
+
+func (q *Queries) IsServiceAccount(ctx context.Context, userID string) (bool, error) {
+	row := q.db.QueryRow(ctx, isServiceAccount, userID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listActiveUsers = `-- name: ListActiveUsers :many
-SELECT id, email, display_name, role, disabled_at
-FROM auth_users
-WHERE disabled_at IS NULL
-ORDER BY lower(email)
+SELECT u.id, u.email, u.display_name, u.role, u.disabled_at
+FROM auth_users u
+WHERE u.disabled_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = u.id)
+ORDER BY lower(u.email)
 `
 
 type ListActiveUsersRow struct {
@@ -279,6 +347,7 @@ type ListActiveUsersRow struct {
 	DisabledAt  *time.Time
 }
 
+// The members of Everyone: the active users that are not service accounts.
 func (q *Queries) ListActiveUsers(ctx context.Context) ([]ListActiveUsersRow, error) {
 	rows, err := q.db.Query(ctx, listActiveUsers)
 	if err != nil {
@@ -350,7 +419,8 @@ func (q *Queries) ListGroupMembers(ctx context.Context, groupID int64) ([]ListGr
 const listGroups = `-- name: ListGroups :many
 SELECT g.id, g.name, g.builtin,
        CASE WHEN g.builtin
-            THEN (SELECT count(*) FROM auth_users u WHERE u.disabled_at IS NULL)
+            THEN (SELECT count(*) FROM auth_users u WHERE u.disabled_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = u.id))
             ELSE (SELECT count(*) FROM group_members m JOIN auth_users u ON u.id = m.user_id
                   WHERE m.group_id = g.id AND u.disabled_at IS NULL)
        END::bigint AS member_count,
@@ -440,10 +510,62 @@ func (q *Queries) ListOpenInvites(ctx context.Context, now time.Time) ([]ListOpe
 	return items, nil
 }
 
+const listServiceAccounts = `-- name: ListServiceAccounts :many
+SELECT u.id, u.email, u.display_name, u.disabled_at, sa.created_at,
+       o.id AS owner_id, o.email AS owner_email, o.display_name AS owner_name, o.disabled_at AS owner_disabled_at
+FROM service_accounts sa
+JOIN auth_users u ON u.id = sa.user_id
+JOIN auth_users o ON o.id = sa.owner_id
+ORDER BY lower(u.display_name), u.id
+`
+
+type ListServiceAccountsRow struct {
+	ID              string
+	Email           string
+	DisplayName     string
+	DisabledAt      *time.Time
+	CreatedAt       time.Time
+	OwnerID         string
+	OwnerEmail      string
+	OwnerName       string
+	OwnerDisabledAt *time.Time
+}
+
+func (q *Queries) ListServiceAccounts(ctx context.Context) ([]ListServiceAccountsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServiceAccountsRow
+	for rows.Next() {
+		var i ListServiceAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Email,
+			&i.DisplayName,
+			&i.DisabledAt,
+			&i.CreatedAt,
+			&i.OwnerID,
+			&i.OwnerEmail,
+			&i.OwnerName,
+			&i.OwnerDisabledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
-SELECT id, email, display_name, role, disabled_at, created_at
-FROM auth_users
-ORDER BY lower(email)
+SELECT u.id, u.email, u.display_name, u.role, u.disabled_at, u.created_at,
+       EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = u.id) AS service
+FROM auth_users u
+ORDER BY lower(u.email)
 `
 
 type ListUsersRow struct {
@@ -453,6 +575,7 @@ type ListUsersRow struct {
 	Role        string
 	DisabledAt  *time.Time
 	CreatedAt   time.Time
+	Service     bool
 }
 
 func (q *Queries) ListUsers(ctx context.Context) ([]ListUsersRow, error) {
@@ -471,6 +594,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]ListUsersRow, error) {
 			&i.Role,
 			&i.DisabledAt,
 			&i.CreatedAt,
+			&i.Service,
 		); err != nil {
 			return nil, err
 		}
@@ -534,6 +658,41 @@ func (q *Queries) RevokeInvite(ctx context.Context, arg RevokeInviteParams) (int
 	return result.RowsAffected(), nil
 }
 
+const serviceAccountGroups = `-- name: ServiceAccountGroups :many
+SELECT m.user_id, g.id, g.name
+FROM group_members m
+JOIN groups g ON g.id = m.group_id
+WHERE m.user_id IN (SELECT user_id FROM service_accounts)
+ORDER BY lower(g.name)
+`
+
+type ServiceAccountGroupsRow struct {
+	UserID string
+	ID     int64
+	Name   string
+}
+
+// The groups of the service accounts. Everyone holds no service account.
+func (q *Queries) ServiceAccountGroups(ctx context.Context) ([]ServiceAccountGroupsRow, error) {
+	rows, err := q.db.Query(ctx, serviceAccountGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ServiceAccountGroupsRow
+	for rows.Next() {
+		var i ServiceAccountGroupsRow
+		if err := rows.Scan(&i.UserID, &i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setInviteUser = `-- name: SetInviteUser :exec
 UPDATE invites SET accepted_user_id = $1 WHERE id = $2
 `
@@ -546,4 +705,21 @@ type SetInviteUserParams struct {
 func (q *Queries) SetInviteUser(ctx context.Context, arg SetInviteUserParams) error {
 	_, err := q.db.Exec(ctx, setInviteUser, arg.UserID, arg.ID)
 	return err
+}
+
+const setServiceAccountOwner = `-- name: SetServiceAccountOwner :execrows
+UPDATE service_accounts SET owner_id = $1 WHERE user_id = $2
+`
+
+type SetServiceAccountOwnerParams struct {
+	OwnerID string
+	UserID  string
+}
+
+func (q *Queries) SetServiceAccountOwner(ctx context.Context, arg SetServiceAccountOwnerParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setServiceAccountOwner, arg.OwnerID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

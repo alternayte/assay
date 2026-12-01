@@ -19,28 +19,35 @@ type Token = Schemas["Token"];
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : t("errors.network"));
 
-function state(k: Token): { tone: "supported" | "neutral" | "stale"; text: string } {
+export function tokenState(k: Token): { tone: "supported" | "neutral" | "stale"; text: string } {
   if (k.revokedAt) return { tone: "neutral", text: t("tokens.revoked") };
   if (k.expiresAt && new Date(k.expiresAt) < new Date()) return { tone: "stale", text: t("tokens.expired") };
   return { tone: "supported", text: t("tokens.active") };
 }
 
-const SCOPES = ["read", "propose"] as const;
+export const SCOPES = ["read", "propose"] as const;
 type Scope = (typeof SCOPES)[number];
+type NewToken = Schemas["NewToken"];
 
-function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (value: string) => void }) {
+const createOwn = async (body: NewToken) => unwrap(await api.POST("/api/v1/tokens", { body }));
+
+/** The create form of an access token. create sends the request. */
+export function CreateTokenDialog({
+  onClose,
+  onCreated,
+  create: send = createOwn,
+}: {
+  onClose: () => void;
+  onCreated: (value: string) => void;
+  create?: (body: NewToken) => Promise<{ value: string }>;
+}) {
   const [name, setName] = useState("");
   const [days, setDays] = useState("90");
   const [scopes, setScopes] = useState<Scope[]>(["read"]);
   const toggle = (s: Scope, on: boolean) =>
     setScopes((cur) => SCOPES.filter((x) => (x === s ? on : cur.includes(x))));
   const create = useMutation({
-    mutationFn: async () =>
-      unwrap(
-        await api.POST("/api/v1/tokens", {
-          body: { name: name.trim(), expiresInDays: Number(days) || undefined, scopes },
-        }),
-      ),
+    mutationFn: () => send({ name: name.trim(), expiresInDays: Number(days) || undefined, scopes }),
     onSuccess: (r) => onCreated(r.value),
   });
   const submit = (e: FormEvent) => {
@@ -103,6 +110,27 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
   );
 }
 
+/** A new token value. It shows once. */
+export function TokenValue({ value }: { value: string }) {
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-sm border-l-4 border-accent bg-accent-wash px-3 py-2"
+      data-testid="token-value"
+    >
+      <p className="flex items-center gap-2 font-medium">
+        <KeyRound className="size-4" aria-hidden />
+        {t("tokens.value")}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="min-w-0 flex-1 rounded-sm border border-rule bg-paper-raised px-2 py-1 font-mono text-sm break-all">
+          {value}
+        </code>
+        <CopyButton text={value} label={t("tokens.copy")} done={t("tokens.copied")} />
+      </div>
+    </div>
+  );
+}
+
 /** Access tokens: create, list and revoke the tokens of the user (REQ-AGT-005). */
 export function TokensPage() {
   const qc = useQueryClient();
@@ -136,23 +164,7 @@ export function TokensPage() {
         </div>
         {create}
       </header>
-      {value && (
-        <div
-          className="flex flex-col gap-2 rounded-sm border-l-4 border-accent bg-accent-wash px-3 py-2"
-          data-testid="token-value"
-        >
-          <p className="flex items-center gap-2 font-medium">
-            <KeyRound className="size-4" aria-hidden />
-            {t("tokens.value")}
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 rounded-sm border border-rule bg-paper-raised px-2 py-1 font-mono text-sm break-all">
-              {value}
-            </code>
-            <CopyButton text={value} label={t("tokens.copy")} done={t("tokens.copied")} />
-          </div>
-        </div>
-      )}
+      {value && <TokenValue value={value} />}
       {msg && <Notice tone="success">{msg}</Notice>}
       {revoke.isError && <Notice tone="danger">{errorText(revoke.error)}</Notice>}
       {list.isPending ? (
@@ -179,7 +191,7 @@ export function TokensPage() {
           </thead>
           <tbody>
             {list.data.map((k) => {
-              const s = state(k);
+              const s = tokenState(k);
               return (
                 <tr key={k.id} data-testid="token">
                   <Td>{k.name}</Td>
@@ -217,7 +229,7 @@ export function TokensPage() {
         </Table>
       )}
       {creating && (
-        <CreateDialog
+        <CreateTokenDialog
           onClose={() => setCreating(false)}
           onCreated={(v) => {
             setCreating(false);

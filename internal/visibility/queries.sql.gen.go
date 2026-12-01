@@ -18,14 +18,16 @@ WHERE EXISTS (SELECT 1 FROM auth_users u WHERE u.id = $1 AND u.disabled_at IS NU
                   FROM connection_visibility v
                   JOIN groups g ON g.id = v.group_id
                   WHERE v.connection_id = c.id
-                    AND (g.builtin OR EXISTS (SELECT 1 FROM group_members m
-                                              WHERE m.group_id = g.id AND m.user_id = $1))))
+                    AND ((g.builtin AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = $1))
+                         OR EXISTS (SELECT 1 FROM group_members m
+                                    WHERE m.group_id = g.id AND m.user_id = $1))))
 ORDER BY c.id
 `
 
 // The connections that the user owns or that are shared with a group of
-// the user. Everyone holds every active user. A paused connection stays
-// visible: a pause stops only its sync and reconcile runs.
+// the user. Everyone holds every active user that is not a service
+// account. A paused connection stays visible: a pause stops only its sync
+// and reconcile runs.
 func (q *Queries) VisibleSet(ctx context.Context, userID string) ([]int64, error) {
 	rows, err := q.db.Query(ctx, visibleSet, userID)
 	if err != nil {

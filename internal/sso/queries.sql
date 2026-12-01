@@ -12,10 +12,12 @@ ON CONFLICT (user_id) DO UPDATE
 SET provider = EXCLUDED.provider, subject = EXCLUDED.subject, directory_enabled = true, seen_at = EXCLUDED.seen_at;
 
 -- name: ListDirectoryUsers :many
+-- A service account is not in the directory. The sync skips it.
 SELECT d.user_id, d.subject, d.directory_enabled, d.disabled_by_sync, u.disabled_at, u.email
 FROM directory_users d
 JOIN auth_users u ON u.id = d.user_id
 WHERE d.provider = @provider
+  AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = d.user_id)
 ORDER BY d.subject;
 
 -- name: MarkDirectoryUser :exec

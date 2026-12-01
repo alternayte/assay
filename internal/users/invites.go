@@ -48,6 +48,10 @@ func (s *Service) registerInvites(a huma.API) {
 		Summary: "Invite a user", DefaultStatus: http.StatusCreated, Middlewares: admins,
 	}, func(ctx context.Context, in *createInput) (*createOutput, error) {
 		email := strings.TrimSpace(in.Body.Email)
+		if serviceEmail(email) {
+			return nil, api.Problem(http.StatusUnprocessableEntity, "service_domain",
+				"The domain "+serviceDomain+" is for service accounts. Invite a person with a real address.")
+		}
 		if u, err := s.Auth.GetUserByEmail(ctx, email); err == nil && u != nil {
 			return nil, api.Problem(http.StatusConflict, "user_exists", "A user with this email exists.")
 		}

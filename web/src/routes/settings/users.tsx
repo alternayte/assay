@@ -13,6 +13,7 @@ import { Table, Td, Th } from "@/components/ui/table";
 import { t } from "@/copy";
 import { formatTime } from "@/lib/format";
 import { useMe } from "@/lib/session";
+import { ServiceAccountsSheet } from "@/routes/settings/service-accounts";
 
 type Role = Schemas["UserRecord"]["role"];
 const roles: { value: Role; label: string }[] = [
@@ -64,6 +65,7 @@ export function UsersPage() {
     queryKey: ["users"],
     queryFn: async () => unwrap(await api.GET("/api/v1/users")).users,
   });
+  const people = users.data?.filter((u) => u.kind === "person") ?? [];
   const [error, setError] = useState<string>();
   const [resetUrl, setResetUrl] = useState<string>();
   const [confirm, setConfirm] = useState<Schemas["UserRecord"]>();
@@ -132,7 +134,7 @@ export function UsersPage() {
               </tr>
             </thead>
             <tbody>
-              {users.data.map((u) => (
+              {people.map((u) => (
                 <tr key={u.id}>
                   <Td>
                     <div className="font-medium">
@@ -197,6 +199,7 @@ export function UsersPage() {
         <p className="mt-3 text-sm text-ink-muted">{t("users.roleHelp")}</p>
       </Sheet>
       <InvitesSheet inviteButton={inviteButton} />
+      <ServiceAccountsSheet />
       <InviteDialog open={inviting} onOpenChange={setInviting} />
 
       <Dialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(undefined)}>

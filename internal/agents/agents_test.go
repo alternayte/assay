@@ -22,6 +22,7 @@ const paymentsAPI = "backstage:component:default/payments-api"
 type world struct {
 	env           *testkit.Env
 	owner, member *testkit.Client
+	src           *fixtures.Sources
 }
 
 func start(t *testing.T) *world {
@@ -29,7 +30,8 @@ func start(t *testing.T) *world {
 	env := testkit.Start(t)
 	w := &world{env: env, owner: env.Setup("owner@acme.test")}
 	w.member, _ = env.Invite(w.owner, "member@acme.test", "member", "member-password-1")
-	_, base := testkit.FakeSources(t)
+	src, base := testkit.FakeSources(t)
+	w.src = src
 	mk := func(name, kind, path string, scope map[string]any, share bool) {
 		var code []string
 		if kind == "github" {
@@ -145,12 +147,12 @@ func (w *world) scalar(t *testing.T, sql string, args ...any) any {
 	return v
 }
 
-func TestSCN_AGT_001_ElevenToolsWithAuditRows(t *testing.T) {
+func TestSCN_AGT_001_ToolsWithAuditRows(t *testing.T) {
 	w := start(t)
 	s := connect(t, w, token(t, w.member, "read", "propose"))
 	tools := toolsOf(t, s)
 	want := []string{"search_context", "get_entity", "get_knowledge_page", "get_design_page", "get_item", "trace_relationships", "get_decisions",
-		"get_terms", "propose_finding", "factoree_discover", "factoree_fetch"}
+		"get_terms", "propose_finding", "factoree_discover", "factoree_fetch", "get_changes", "report_problem"}
 	names := make([]string, 0, len(tools))
 	for n := range tools {
 		names = append(names, n)

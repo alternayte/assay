@@ -241,6 +241,7 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: Endpoint; onClose: (
   const [baseUrl, setBaseUrl] = useState(endpoint?.baseUrl ?? "https://openrouter.ai/api/v1");
   const [apiKey, setApiKey] = useState("");
   const [clearKey, setClearKey] = useState(false);
+  const [rate, setRate] = useState(endpoint?.ratePerSecond == null ? "" : String(endpoint.ratePerSecond));
   const [headers, setHeaders] = useState(headersToText(endpoint?.extra.headers));
   const [body, setBody] = useState(endpoint?.extra.body ? JSON.stringify(endpoint.extra.body, null, 2) : "");
   const [error, setError] = useState<string>();
@@ -262,6 +263,7 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: Endpoint; onClose: (
         baseUrl,
         apiKey: apiKey || undefined,
         clearKey: clearKey || undefined,
+        ratePerSecond: rate.trim() ? Number(rate) : undefined,
         extra: { headers: textToHeaders(headers), body: extraBody },
       };
       if (endpoint) {
@@ -382,6 +384,20 @@ function EndpointDialog({ endpoint, onClose }: { endpoint?: Endpoint; onClose: (
                 {t("models.clearKey")}
               </label>
             )}
+            <Field label={t("models.rate")} hint={t("models.rateHint")}>
+              {(p) => (
+                <Input
+                  {...p}
+                  type="number"
+                  inputMode="decimal"
+                  min={0.01}
+                  max={10000}
+                  step="any"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                />
+              )}
+            </Field>
             <Field label={t("models.headers")} hint={t("models.headersHint")}>
               {(p) => (
                 <textarea

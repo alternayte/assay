@@ -36,8 +36,8 @@ services:
 
   # The workers run the syncs, the embedding, the extraction and the other
   # jobs. docker compose up -d --scale worker=3 runs three of them: each sync
-  # part runs on one worker, and the rate limit of a connection holds across
-  # all of them.
+  # part and each embed range runs on one worker, and the rate limit of a
+  # connection holds across all of them.
   worker:
     image: ${ASSAY_IMAGE:-ghcr.io/alternayte/assay:${ASSAY_VERSION:-latest}}
     env_file: .env

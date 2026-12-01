@@ -24,13 +24,15 @@ import (
 // EndpointRecord is an endpoint as the API shows it. The key never leaves
 // the server.
 type EndpointRecord struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind" enum:"openai,decisions"`
-	BaseURL   string    `json:"baseUrl"`
-	HasKey    bool      `json:"hasKey"`
-	Extra     Extra     `json:"extra"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind" enum:"openai,decisions"`
+	BaseURL string `json:"baseUrl"`
+	HasKey  bool   `json:"hasKey"`
+	Extra   Extra  `json:"extra"`
+	// RatePerSecond is nil when the endpoint has no limit.
+	RatePerSecond *float64  `json:"ratePerSecond" doc:"The requests per second that all processes together send. Null means no limit."`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // FunctionRecord is a function as the API shows it.
@@ -58,6 +60,8 @@ type endpointBody struct {
 	APIKey   string `json:"apiKey,omitempty" maxLength:"4096" doc:"Write-only. Empty keeps the current key."`
 	ClearKey bool   `json:"clearKey,omitempty" doc:"Remove the stored key."`
 	Extra    Extra  `json:"extra"`
+	// RatePerSecond is nil for no limit.
+	RatePerSecond *float64 `json:"ratePerSecond,omitempty" exclusiveMinimum:"0" maximum:"10000" doc:"The requests per second that all processes together send. Leave it out for no limit, which fits a self-hosted endpoint."`
 }
 
 func (b endpointBody) check() error {
@@ -93,7 +97,7 @@ func (g *Gateway) Register(a huma.API) {
 		out := &listEndpoints{}
 		out.Body.Endpoints = []EndpointRecord{}
 		for _, r := range rows {
-			rec := EndpointRecord{ID: r.ID, Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl, HasKey: r.HasKey, UpdatedAt: r.UpdatedAt}
+			rec := EndpointRecord{ID: r.ID, Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl, HasKey: r.HasKey, RatePerSecond: r.RatePerSecond, UpdatedAt: r.UpdatedAt}
 			_ = json.Unmarshal(r.Extra, &rec.Extra)
 			out.Body.Endpoints = append(out.Body.Endpoints, rec)
 		}
@@ -116,7 +120,7 @@ func (g *Gateway) Register(a huma.API) {
 		err := pgx.BeginFunc(ctx, g.Pool, func(tx pgx.Tx) error {
 			extra, _ := json.Marshal(in.Body.Extra)
 			id, err := New(tx).InsertEndpoint(ctx, InsertEndpointParams{Name: strings.TrimSpace(in.Body.Name), Kind: in.Body.Kind,
-				BaseUrl: strings.TrimRight(in.Body.BaseURL, "/"), Extra: extra})
+				BaseUrl: strings.TrimRight(in.Body.BaseURL, "/"), Extra: extra, RatePerSecond: in.Body.RatePerSecond})
 			if err != nil {
 				return uniqueName(err)
 			}
@@ -127,7 +131,7 @@ func (g *Gateway) Register(a huma.API) {
 				}
 			}
 			return audit.Write(ctx, tx, audit.Entry{Action: "models.endpoint_create", Target: fmt.Sprintf("endpoint:%d", id),
-				Details: map[string]any{"name": in.Body.Name, "kind": in.Body.Kind, "baseUrl": in.Body.BaseURL}})
+				Details: map[string]any{"name": in.Body.Name, "kind": in.Body.Kind, "baseUrl": in.Body.BaseURL, "ratePerSecond": in.Body.RatePerSecond}})
 		})
 		return out, wrap(err)
 	})
@@ -147,7 +151,7 @@ func (g *Gateway) Register(a huma.API) {
 			q := New(tx)
 			extra, _ := json.Marshal(in.Body.Extra)
 			n, err := q.UpdateEndpoint(ctx, UpdateEndpointParams{ID: in.ID, Name: strings.TrimSpace(in.Body.Name), Kind: in.Body.Kind,
-				BaseUrl: strings.TrimRight(in.Body.BaseURL, "/"), Extra: extra})
+				BaseUrl: strings.TrimRight(in.Body.BaseURL, "/"), Extra: extra, RatePerSecond: in.Body.RatePerSecond})
 			if err != nil {
 				return uniqueName(err)
 			}
@@ -168,7 +172,7 @@ func (g *Gateway) Register(a huma.API) {
 				}
 			}
 			return audit.Write(ctx, tx, audit.Entry{Action: "models.endpoint_update", Target: fmt.Sprintf("endpoint:%d", in.ID),
-				Details: map[string]any{"name": in.Body.Name, "kind": in.Body.Kind, "baseUrl": in.Body.BaseURL,
+				Details: map[string]any{"name": in.Body.Name, "kind": in.Body.Kind, "baseUrl": in.Body.BaseURL, "ratePerSecond": in.Body.RatePerSecond,
 					"keyChanged": in.Body.APIKey != "" || in.Body.ClearKey}})
 		})
 		return nil, wrap(err)
@@ -416,7 +420,7 @@ func (g *Gateway) TestEndpoint(ctx context.Context, id int64, model string) (*Te
 	if err != nil {
 		return nil, err
 	}
-	t := &target{function: Decide, kind: r.Kind, baseURL: strings.TrimRight(r.BaseUrl, "/")}
+	t := &target{function: Decide, endpointID: r.ID, kind: r.Kind, baseURL: strings.TrimRight(r.BaseUrl, "/"), rate: deref(r.RatePerSecond)}
 	_ = json.Unmarshal(r.Extra, &t.extra)
 	if r.SecretID != nil {
 		k, err := g.Secrets.GetByID(ctx, g.Pool, *r.SecretID)
@@ -541,7 +545,7 @@ func (g *Gateway) Endpoints(ctx context.Context) ([]EndpointRecord, error) {
 	}
 	out := make([]EndpointRecord, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, EndpointRecord{ID: r.ID, Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl, HasKey: r.HasKey, UpdatedAt: r.UpdatedAt})
+		out = append(out, EndpointRecord{ID: r.ID, Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl, HasKey: r.HasKey, RatePerSecond: r.RatePerSecond, UpdatedAt: r.UpdatedAt})
 	}
 	return out, nil
 }

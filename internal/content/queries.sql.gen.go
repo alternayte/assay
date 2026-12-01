@@ -1190,3 +1190,43 @@ func (q *Queries) VisiblePassages(ctx context.Context, arg VisiblePassagesParams
 	}
 	return items, nil
 }
+
+const visibleVersionAt = `-- name: VisibleVersionAt :one
+SELECT v.title, v.body, v.source_updated_at, v.created_at, i.kind, i.external_id
+FROM source_versions v
+JOIN source_items i ON i.id = v.item_id AND i.connection_id = ANY($1::bigint[])
+WHERE v.item_id = $2 AND v.connection_id = ANY($1::bigint[]) AND v.created_at <= $3::timestamptz
+ORDER BY v.created_at DESC, v.id DESC
+LIMIT 1
+`
+
+type VisibleVersionAtParams struct {
+	Visible []int64
+	ItemID  int64
+	AsOf    time.Time
+}
+
+type VisibleVersionAtRow struct {
+	Title           string
+	Body            string
+	SourceUpdatedAt *time.Time
+	CreatedAt       time.Time
+	Kind            string
+	ExternalID      string
+}
+
+// The version of a visible item with the newest creation at or before
+// @as_of.
+func (q *Queries) VisibleVersionAt(ctx context.Context, arg VisibleVersionAtParams) (VisibleVersionAtRow, error) {
+	row := q.db.QueryRow(ctx, visibleVersionAt, arg.Visible, arg.ItemID, arg.AsOf)
+	var i VisibleVersionAtRow
+	err := row.Scan(
+		&i.Title,
+		&i.Body,
+		&i.SourceUpdatedAt,
+		&i.CreatedAt,
+		&i.Kind,
+		&i.ExternalID,
+	)
+	return i, err
+}

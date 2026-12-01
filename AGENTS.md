@@ -65,3 +65,4 @@ People use the web app, and AI agents use MCP and REST with the permissions of t
 - component: one section unit of a design page, found from the code structure. It is not an entity. Avoid: module, subsystem.
 - digest: the internal summary of a component that later generation steps read in place of the code. Avoid: component summary.
 - pinned section: a design page section with a human version, which regeneration never overwrites. Avoid: locked section, manual section.
+- service account: a user of kind service that cannot sign in, has a named human owner, and reads only through the groups an admin adds it to. Avoid: bot, machine user, agent account.

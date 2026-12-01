@@ -85,7 +85,8 @@ func StartOn(t testing.TB, dbURL string, opts ...Option) *Env {
 		Role:        app.RoleAll,
 		SetupToken:  SetupToken,
 	}
-	var o app.Options
+	// Tests read their own changes at once.
+	o := app.Options{NoChangeSettle: true}
 	for _, opt := range opts {
 		opt(&cfg, &o)
 	}

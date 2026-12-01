@@ -120,7 +120,7 @@ Jobs run on six queues. Each queue has its own workers in each worker process, s
 | Queue | Jobs | Workers |
 |---|---|---|
 | `sync` | Sync and reconcile runs and their parts. Each connection runs one sync at a time. More worker processes run more parts at once. | `ASSAY_SYNC_WORKERS`, 4 by default |
-| `embed` | Embedding of new chunks. Each job embeds one shard of the chunks. `ASSAY_EMBED_SHARDS` (4 by default) sets the number of shards of all worker processes together. | `ASSAY_EMBED_WORKERS`, 4 by default |
+| `embed` | Embedding of new chunks. A plan job splits the pending chunks into ranges of 64, and each range job embeds one range. More worker processes embed more ranges at once. | `ASSAY_EMBED_WORKERS`, 4 by default |
 | `extract` | Extraction. Extraction for an answer or a page runs before the jobs of an admin extraction. | `ASSAY_EXTRACT_WORKERS`, 4 by default |
 | `design` | Design page builds and section regeneration. | `ASSAY_DESIGN_WORKERS`, 2 by default |
 | `resolve` | Resolution of mentions, merges and conflicts. | Always 1. Two runs would make the same card twice. |

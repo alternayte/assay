@@ -90,6 +90,196 @@ func (q *Queries) ChangedItems(ctx context.Context, arg ChangedItemsParams) ([]C
 	return items, nil
 }
 
+const changedItemsAfter = `-- name: ChangedItemsAfter :many
+WITH ch AS (
+    SELECT v.item_id, max(v.created_at)::timestamptz AS at
+    FROM source_versions v
+    WHERE v.connection_id = ANY($1::bigint[]) AND v.created_at >= $2::timestamptz
+      AND v.created_at < now() - make_interval(secs => $3::float8)
+      AND ($4::bigint = 0 OR v.connection_id = $4::bigint)
+      AND ($5::bigint = 0
+           OR EXISTS (SELECT 1 FROM source_items si
+                      WHERE si.id = v.item_id AND si.connection_id = ANY($1::bigint[])
+                        AND si.entity_id = ANY(entity_members($5::bigint)))
+           OR EXISTS (SELECT 1 FROM claim_evidence ce JOIN claims cc ON cc.id = ce.claim_id
+                      WHERE ce.item_id = v.item_id AND ce.connection_id = ANY($1::bigint[]) AND ce.state = 'current'
+                        AND cc.retracted_at IS NULL AND cc.subject_id = ANY(entity_members($5::bigint))))
+    GROUP BY v.item_id
+    HAVING (max(v.created_at), v.item_id) > ($2::timestamptz, $6::bigint)
+    ORDER BY 2, 1
+    LIMIT $7
+)
+SELECT i.id, i.title, i.url, k.name AS connection, ch.at,
+       (SELECT count(*) FROM source_versions o WHERE o.item_id = i.id AND o.connection_id = ANY($1::bigint[])) > 1 AS changed,
+       coalesce(ents.keys, '{}')::text[] AS entity_keys, coalesce(ents.names, '{}')::text[] AS entity_names,
+       coalesce(ents.types, '{}')::text[] AS entity_types
+FROM ch
+JOIN source_items i ON i.id = ch.item_id AND i.connection_id = ANY($1::bigint[])
+JOIN connections k ON k.id = i.connection_id
+LEFT JOIN LATERAL (
+    SELECT array_agg(e.key ORDER BY e.id) AS keys,
+           array_agg(coalesce(entity_display_name(e.id, $1::bigint[]), e.key) ORDER BY e.id) AS names,
+           array_agg(e.type ORDER BY e.id) AS types
+    FROM (
+        SELECT DISTINCT coalesce(m.merged_into, m.id) AS id
+        FROM (
+            SELECT c.subject_id AS entity_id
+            FROM claim_evidence ev JOIN claims c ON c.id = ev.claim_id
+            WHERE ev.item_id = i.id AND ev.connection_id = ANY($1::bigint[]) AND ev.state = 'current' AND c.retracted_at IS NULL
+            UNION
+            SELECT i.entity_id WHERE i.entity_id IS NOT NULL
+        ) x
+        JOIN entities m ON m.id = x.entity_id
+    ) w
+    JOIN entities e ON e.id = w.id
+    WHERE EXISTS (SELECT 1 FROM entity_sources es
+                  WHERE es.entity_id = ANY(entity_members(e.id)) AND es.connection_id = ANY($1::bigint[]))
+) ents ON true
+ORDER BY ch.at, i.id
+`
+
+type ChangedItemsAfterParams struct {
+	Visible      []int64
+	Since        time.Time
+	SettleSecs   float64
+	ConnectionID int64
+	EntityID     int64
+	AfterID      int64
+	Lim          int32
+}
+
+type ChangedItemsAfterRow struct {
+	ID          int64
+	Title       string
+	Url         string
+	Connection  string
+	At          time.Time
+	Changed     bool
+	EntityKeys  []string
+	EntityNames []string
+	EntityTypes []string
+}
+
+// Visible items whose newest visible version is after the cursor
+// (@since, @after_id), oldest change first, with the visible entities that
+// they are about: the entity of the item and the subjects of claims with
+// current evidence on it. @connection_id and @entity_id limit the items
+// when they are not 0.
+func (q *Queries) ChangedItemsAfter(ctx context.Context, arg ChangedItemsAfterParams) ([]ChangedItemsAfterRow, error) {
+	rows, err := q.db.Query(ctx, changedItemsAfter,
+		arg.Visible,
+		arg.Since,
+		arg.SettleSecs,
+		arg.ConnectionID,
+		arg.EntityID,
+		arg.AfterID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChangedItemsAfterRow
+	for rows.Next() {
+		var i ChangedItemsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Url,
+			&i.Connection,
+			&i.At,
+			&i.Changed,
+			&i.EntityKeys,
+			&i.EntityNames,
+			&i.EntityTypes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const decidedCardsAfter = `-- name: DecidedCardsAfter :many
+SELECT p.id, p.kind, p.target, p.status, p.reason, p.decided_at::timestamptz AS decided_at,
+       coalesce(d.subject_refs, CASE WHEN p.payload ? 'keys' THEN array(SELECT jsonb_array_elements_text(p.payload->'keys')) END,
+                '{}')::text[] AS subject_refs
+FROM proposals p
+LEFT JOIN decisions d ON d.id = p.decision_id
+WHERE p.status <> 'open' AND p.decided_at >= $1::timestamptz
+  AND p.decided_at < now() - make_interval(secs => $2::float8)
+  AND (p.decided_at, p.id) > ($1::timestamptz, $3::bigint)
+  AND p.connections <@ $4::bigint[]
+  AND ($5::bigint = 0 OR $5::bigint = ANY(p.connections))
+  AND ($6::text = '' OR p.target = 'entity:' || $6::text
+       OR $6::text = ANY(coalesce(d.subject_refs, CASE WHEN p.payload ? 'keys' THEN array(SELECT jsonb_array_elements_text(p.payload->'keys')) END)))
+ORDER BY p.decided_at, p.id
+LIMIT $7
+`
+
+type DecidedCardsAfterParams struct {
+	Since        time.Time
+	SettleSecs   float64
+	AfterID      int64
+	Visible      []int64
+	ConnectionID int64
+	EntityKey    string
+	Lim          int32
+}
+
+type DecidedCardsAfterRow struct {
+	ID          int64
+	Kind        string
+	Target      string
+	Status      string
+	Reason      string
+	DecidedAt   time.Time
+	SubjectRefs []string
+}
+
+// Decided cards whose inputs are all visible, decided after the cursor
+// (@since, @after_id), oldest decision first. @connection_id limits the
+// cards to one input connection, and @entity_key to one subject, when they
+// are set.
+func (q *Queries) DecidedCardsAfter(ctx context.Context, arg DecidedCardsAfterParams) ([]DecidedCardsAfterRow, error) {
+	rows, err := q.db.Query(ctx, decidedCardsAfter,
+		arg.Since,
+		arg.SettleSecs,
+		arg.AfterID,
+		arg.Visible,
+		arg.ConnectionID,
+		arg.EntityKey,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DecidedCardsAfterRow
+	for rows.Next() {
+		var i DecidedCardsAfterRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Target,
+			&i.Status,
+			&i.Reason,
+			&i.DecidedAt,
+			&i.SubjectRefs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const entitiesOfKeys = `-- name: EntitiesOfKeys :many
 SELECT e.id, e.key, e.type, coalesce(entity_display_name(e.id, $1::bigint[]), e.key)::text AS name
 FROM entities e
@@ -196,6 +386,39 @@ func (q *Queries) InsertProposal(ctx context.Context, arg InsertProposalParams) 
 	return id, err
 }
 
+const itemClaims = `-- name: ItemClaims :many
+SELECT DISTINCT ev.claim_id FROM claim_evidence ev
+JOIN claims c ON c.id = ev.claim_id
+WHERE ev.item_id = ANY($1::bigint[]) AND ev.connection_id = ANY($2::bigint[]) AND ev.state = 'current' AND c.retracted_at IS NULL
+ORDER BY ev.claim_id
+`
+
+type ItemClaimsParams struct {
+	Items   []int64
+	Visible []int64
+}
+
+// The claims with current visible evidence on the items.
+func (q *Queries) ItemClaims(ctx context.Context, arg ItemClaimsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, itemClaims, arg.Items, arg.Visible)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var claim_id int64
+		if err := rows.Scan(&claim_id); err != nil {
+			return nil, err
+		}
+		items = append(items, claim_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const newTerms = `-- name: NewTerms :many
 SELECT e.id, e.key, e.type, coalesce(entity_display_name(e.id, $1::bigint[]), e.key)::text AS name, e.created_at
 FROM entities e
@@ -228,6 +451,73 @@ func (q *Queries) NewTerms(ctx context.Context, arg NewTermsParams) ([]NewTermsR
 	var items []NewTermsRow
 	for rows.Next() {
 		var i NewTermsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Type,
+			&i.Name,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const newTermsAfter = `-- name: NewTermsAfter :many
+SELECT e.id, e.key, e.type, coalesce(entity_display_name(e.id, $1::bigint[]), e.key)::text AS name, e.created_at
+FROM entities e
+WHERE e.type = 'term' AND e.merged_into IS NULL AND e.created_at >= $2::timestamptz
+  AND e.created_at < now() - make_interval(secs => $3::float8)
+  AND (e.created_at, e.id) > ($2::timestamptz, $4::bigint)
+  AND ($5::bigint = 0 OR e.id = $5::bigint)
+  AND EXISTS (SELECT 1 FROM entity_sources es WHERE es.entity_id = e.id AND es.connection_id = ANY($1::bigint[])
+                AND ($6::bigint = 0 OR es.connection_id = $6::bigint))
+ORDER BY e.created_at, e.id
+LIMIT $7
+`
+
+type NewTermsAfterParams struct {
+	Visible      []int64
+	Since        time.Time
+	SettleSecs   float64
+	AfterID      int64
+	EntityID     int64
+	ConnectionID int64
+	Lim          int32
+}
+
+type NewTermsAfterRow struct {
+	ID        int64
+	Key       string
+	Type      string
+	Name      string
+	CreatedAt time.Time
+}
+
+// Visible terms created after the cursor (@since, @after_id), oldest
+// first. @connection_id and @entity_id limit the terms when they are not 0.
+func (q *Queries) NewTermsAfter(ctx context.Context, arg NewTermsAfterParams) ([]NewTermsAfterRow, error) {
+	rows, err := q.db.Query(ctx, newTermsAfter,
+		arg.Visible,
+		arg.Since,
+		arg.SettleSecs,
+		arg.AfterID,
+		arg.EntityID,
+		arg.ConnectionID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NewTermsAfterRow
+	for rows.Next() {
+		var i NewTermsAfterRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Key,

@@ -103,6 +103,9 @@ type target struct {
 	budget     float64
 	key        string
 	extra      Extra
+	// rate is the requests per second of the endpoint for all processes.
+	// Zero means no limit.
+	rate float64
 }
 
 func (g *Gateway) now() time.Time {
@@ -136,7 +139,7 @@ func (g *Gateway) target(ctx context.Context, fn Function) (*target, error) {
 		return nil, ErrDisabled
 	}
 	t := &target{function: fn, endpointID: *r.EndpointID, kind: deref(r.EndpointKind), baseURL: strings.TrimRight(*r.BaseUrl, "/"), model: r.Model,
-		priceIn: r.PriceIn, priceOut: r.PriceOut, budget: r.Budget}
+		priceIn: r.PriceIn, priceOut: r.PriceOut, budget: r.Budget, rate: deref(r.RatePerSecond)}
 	_ = json.Unmarshal(r.Params, &t.params)
 	_ = json.Unmarshal(r.Extra, &t.extra)
 	if r.SecretID != nil {
@@ -238,11 +241,12 @@ func (g *Gateway) post(ctx context.Context, t *target, path string, body map[str
 			if errors.As(last, &ra) && ra.wait > wait {
 				wait = ra.wait
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(wait):
+			if err := sleep(ctx, wait); err != nil {
+				return err
 			}
+		}
+		if err := g.wait(ctx, t); err != nil {
+			return err
 		}
 		last = g.once(ctx, client, t, path, payload, timeout, out)
 		var ra *retryAfter
@@ -255,6 +259,97 @@ func (g *Gateway) post(ctx context.Context, t *target, path string, body map[str
 		return ra.err
 	}
 	return last
+}
+
+// errRate marks a failed rate reservation or hold. A retry of the call cannot
+// help.
+var errRate = errors.New("models: reserve a request slot")
+
+// wait returns at the start of the next request slot of the endpoint. With a
+// rate it reserves the slot in model_endpoint_rates, so that all processes
+// together keep the rate: one round trip per request. Without a rate it only
+// waits for a Retry-After hold of the endpoint. A request that waited for its
+// slot checks the hold when the slot starts: a slot that a hold covers is
+// given up, and the request reserves a slot after the hold.
+func (g *Gateway) wait(ctx context.Context, t *target) error {
+	if t.endpointID == 0 {
+		return nil
+	}
+	q := New(g.Pool)
+	for {
+		if t.rate > 0 {
+			secs, err := q.ReserveEndpointSlot(ctx, ReserveEndpointSlotParams{EndpointID: t.endpointID, Every: 1 / t.rate})
+			if err != nil {
+				return rateError(ctx, err)
+			}
+			if secs <= 0 {
+				return nil
+			}
+			if err := sleep(ctx, seconds(secs)); err != nil {
+				return err
+			}
+		}
+		held, err := q.EndpointHeldFor(ctx, t.endpointID)
+		if err != nil {
+			return rateError(ctx, err)
+		}
+		if held <= 0 {
+			return nil
+		}
+		if err := sleep(ctx, seconds(held)); err != nil {
+			return err
+		}
+	}
+}
+
+// holdFor reads the Retry-After delay of a 429 or 5xx answer. For 429 and
+// 503 it moves the next request slot of the endpoint past the delay, for
+// every process. The provider sets the delay, so it has no cap.
+func (g *Gateway) holdFor(ctx context.Context, t *target, resp *http.Response) (time.Duration, error) {
+	wait := retryAfterDelay(resp.Header.Get("Retry-After"), time.Now())
+	if wait <= 0 || t.endpointID == 0 || (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
+		return wait, nil
+	}
+	if err := New(g.Pool).HoldEndpoint(ctx, HoldEndpointParams{EndpointID: t.endpointID, Wait: wait.Seconds()}); err != nil {
+		return 0, rateError(ctx, err)
+	}
+	return wait, nil
+}
+
+// retryAfterDelay parses a Retry-After value in seconds or as an HTTP date.
+func retryAfterDelay(v string, now time.Time) time.Duration {
+	v = strings.TrimSpace(v)
+	if s, err := strconv.Atoi(v); err == nil {
+		return max(time.Duration(s)*time.Second, 0)
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		return max(at.Sub(now), 0)
+	}
+	return 0
+}
+
+// rateError keeps the cancel of the context visible to the caller.
+func rateError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fmt.Errorf("%w: %w", errRate, err)
+}
+
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // retryAfter marks an error that a retry can fix.
@@ -294,9 +389,9 @@ func (g *Gateway) once(ctx context.Context, client *http.Client, t *target, path
 		return err
 	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		var wait time.Duration
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 && s <= 30 {
-			wait = time.Duration(s) * time.Second
+		wait, err := g.holdFor(ctx, t, resp)
+		if err != nil {
+			return err
 		}
 		return &retryAfter{err: &CallError{Status: resp.StatusCode, Message: errorMessage(b)}, wait: wait}
 	}
@@ -368,12 +463,19 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 	if backoff == 0 {
 		backoff = 500 * time.Millisecond
 	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	var cctx context.Context
+	var cancel context.CancelFunc
 	var resp *http.Response
 	for attempt := 0; ; attempt++ {
+		// The timeout starts after the request slot, so a wait for the rate
+		// or a Retry-After hold does not use it up.
+		if err := g.wait(ctx, t); err != nil {
+			return err
+		}
+		cctx, cancel = context.WithTimeout(ctx, timeout)
 		req, err := http.NewRequestWithContext(cctx, http.MethodPost, t.baseURL+path, bytes.NewReader(payload))
 		if err != nil {
+			cancel()
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -386,7 +488,9 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 		}
 		resp, err = client.Do(req)
 		if err != nil {
-			if errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+			cancel()
+			if timedOut {
 				return fmt.Errorf("models: %s did not answer within %s", t.function, timeout)
 			}
 			return err
@@ -396,20 +500,23 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
+		cancel()
 		callErr := &CallError{Status: resp.StatusCode, Message: errorMessage(b)}
-		if (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500) || attempt >= retries {
+		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 			return callErr
 		}
-		wait := backoff << attempt
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 && s <= 30 {
-			wait = max(wait, time.Duration(s)*time.Second)
+		held, err := g.holdFor(ctx, t, resp)
+		if err != nil {
+			return err
 		}
-		select {
-		case <-cctx.Done():
-			return cctx.Err()
-		case <-time.After(wait):
+		if attempt >= retries {
+			return callErr
+		}
+		if err := sleep(ctx, max(backoff<<attempt, held)); err != nil {
+			return err
 		}
 	}
+	defer cancel()
 	defer func() { _ = resp.Body.Close() }()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)

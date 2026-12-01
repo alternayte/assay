@@ -60,7 +60,9 @@ spec:
 {{- if .Values.worker.autoscaling.enabled }}
 ---
 # The PostgreSQL scaler reads the queue depth: the jobs that wait on the
-# sync, embed and extract queues. KEDA needs no metrics adapter for it.
+# sync, embed and extract queues. The embed queue holds the embed_range jobs,
+# one per 64 pending chunks, so its depth is the embed backlog. KEDA needs no
+# metrics adapter for it.
 apiVersion: keda.sh/v1alpha1
 kind: TriggerAuthentication
 metadata:

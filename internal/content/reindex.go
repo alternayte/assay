@@ -39,21 +39,8 @@ func Reindex(ctx context.Context, pool *pgxpool.Pool) (Reindexed, error) {
 		}
 		for _, it := range items {
 			err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-				var code []Passage
-				_, file, _ := strings.Cut(it.ExternalID, ":")
-				// The last change section follows the file. Sync splits
-				// the file alone and adds the section as Markdown.
-				head, last := CutLastChange(it.Body)
-				switch {
-				case it.Kind == "code" && SplitSource != nil:
-					code = SplitSource(file, head)
-				case it.Kind == "file" && SplitFile != nil:
-					code = SplitFile(file, head)
-				}
-				if code != nil && last != "" {
-					code = appendLastChange(code, last)
-				}
-				ps, chunks, err := writeIndex(ctx, New(tx), it.ID, it.VersionID, it.ConnectionID, it.Title, it.Body, code)
+				ps, chunks, err := writeIndex(ctx, New(tx), it.ID, it.VersionID, it.ConnectionID, it.Title, it.Body,
+					filePassages(it.Kind, it.ExternalID, it.Body))
 				out.Passages += len(ps)
 				out.Chunks += chunks
 				return err
@@ -68,4 +55,34 @@ func Reindex(ctx context.Context, pool *pgxpool.Pool) (Reindexed, error) {
 			return out, nil
 		}
 	}
+}
+
+// SplitStored returns the passages of a stored body of an item, as sync
+// splits it: source code and line-split knowledge files by their lines,
+// and other items as Markdown.
+func SplitStored(kind, externalID, body string) []Passage {
+	if ps := filePassages(kind, externalID, body); ps != nil {
+		return ps
+	}
+	return Split(body)
+}
+
+// filePassages splits the body of a source code item or of a line-split
+// knowledge file, and returns nil for another item.
+func filePassages(kind, externalID, body string) []Passage {
+	var ps []Passage
+	_, file, _ := strings.Cut(externalID, ":")
+	// The last change section follows the file. Sync splits the file alone
+	// and adds the section as Markdown.
+	head, last := CutLastChange(body)
+	switch {
+	case kind == "code" && SplitSource != nil:
+		ps = SplitSource(file, head)
+	case kind == "file" && SplitFile != nil:
+		ps = SplitFile(file, head)
+	}
+	if ps != nil && last != "" {
+		ps = appendLastChange(ps, last)
+	}
+	return ps
 }

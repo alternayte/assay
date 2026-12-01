@@ -49,8 +49,9 @@ ingress:
   annotations: {}
 
 # The workers run the sync parts, the embedding, the extraction, the design
-# pages and the other jobs. More replicas run more sync parts at once. The
-# rate limit of each connection holds across all replicas.
+# pages and the other jobs. More replicas run more sync parts and more embed
+# ranges at once. The rate limit of each connection holds across all
+# replicas.
 worker:
   replicas: 1
   # Variables for the worker pods only, such as ASSAY_SYNC_WORKERS.
@@ -61,7 +62,8 @@ worker:
     requests: {cpu: 200m, memory: 512Mi}
     limits: {memory: 2Gi}
   # A KEDA ScaledObject scales the workers on the jobs that wait on the sync,
-  # embed and extract queues. KEDA must be installed in the cluster.
+  # embed and extract queues. The embed queue holds one job per range of 64
+  # pending chunks. KEDA must be installed in the cluster.
   autoscaling:
     enabled: false
     minReplicas: 1

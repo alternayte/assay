@@ -14,6 +14,9 @@ import (
 // CreateAdmin creates an admin without the UI. An empty password generates
 // one, which the function returns.
 func CreateAdmin(ctx context.Context, pool *pgxpool.Pool, a *auth.Auth, email, name, password string) (string, error) {
+	if serviceEmail(email) {
+		return "", fmt.Errorf("the domain %s is for service accounts", serviceDomain)
+	}
 	u, generated, err := a.Admin.CreateUser(ctx, admin.CreateUserInput{Email: email, Name: name, Role: auth.RoleAdmin, Password: password})
 	if err != nil {
 		return "", err
@@ -31,6 +34,13 @@ func ResetPassword(ctx context.Context, pool *pgxpool.Pool, a *auth.Auth, email,
 	u, err := a.GetUserByEmail(ctx, email)
 	if err != nil || u == nil {
 		return "", fmt.Errorf("no user has the email %s", email)
+	}
+	service, err := New(pool).IsServiceAccount(ctx, u.ID)
+	if err != nil {
+		return "", err
+	}
+	if service {
+		return "", fmt.Errorf("%s is a service account: it has no password", email)
 	}
 	generated, err := a.Admin.ResetPassword(ctx, u.ID, admin.ResetOptions{Password: password})
 	if err != nil {

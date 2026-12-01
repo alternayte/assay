@@ -81,3 +81,41 @@ func TestVisibleSetRule(t *testing.T) {
 		t.Errorf("deactivated member: %v", got)
 	}
 }
+
+// A service account is not in Everyone. It reads only what is shared with
+// its groups.
+func TestSCN_VIS_015_ServiceAccountNotInEveryone(t *testing.T) {
+	env := testkit.Start(t)
+	owner := env.Setup("owner@acme.test")
+	var me struct {
+		ID string `json:"id"`
+	}
+	owner.Must(http.StatusOK, http.MethodGet, "/api/v1/me", nil).JSON(t, &me)
+	_, base := testkit.FakeSources(t)
+	mk := func(name string) int64 {
+		return testkit.CreateConnection(t, owner, testkit.Connection{Name: name, Kind: "confluence", BaseURL: base,
+			Scope: map[string]any{"spaces": []string{"ENG"}}})
+	}
+	team, public := mk("team"), mk("public")
+	testkit.ShareWithEveryone(t, env, owner, public)
+	var g struct {
+		ID int64 `json:"id"`
+	}
+	owner.Must(http.StatusCreated, http.MethodPost, "/api/v1/groups", map[string]string{"name": "Payments"}).JSON(t, &g)
+	owner.Must(http.StatusNoContent, http.MethodPut, fmt.Sprintf("/api/v1/connections/%d/visibility", team),
+		map[string]any{"groupIds": []int64{g.ID}, "confirm": true})
+	var sa struct {
+		ID string `json:"id"`
+	}
+	owner.Must(http.StatusCreated, http.MethodPost, "/api/v1/service-accounts",
+		map[string]string{"name": "Payments agent", "ownerId": me.ID}).JSON(t, &sa)
+	owner.Must(http.StatusNoContent, http.MethodPut, fmt.Sprintf("/api/v1/groups/%d/members/%s", g.ID, sa.ID), nil)
+
+	got, err := visibility.For(t.Context(), env.Server.Pool(), sa.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, visibility.Set{team}) {
+		t.Fatalf("visible set %v, want only %d", got, team)
+	}
+}

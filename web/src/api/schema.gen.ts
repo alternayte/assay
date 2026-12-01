@@ -2027,6 +2027,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List service accounts
+         * @description Token values never show again after create.
+         */
+        get: operations["listServiceAccounts"];
+        put?: never;
+        /**
+         * Create a service account
+         * @description The service account has the member role, no password and no session. It is not in Everyone: add it to groups.
+         */
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/service-accounts/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deactivate a service account
+         * @description Its access tokens stop working.
+         */
+        post: operations["deactivateServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/service-accounts/{id}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the owner of a service account */
+        put: operations["setServiceAccountOwner"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/service-accounts/{id}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an access token for a service account
+         * @description The service account owns the token, so the token keeps working when the owner is deactivated.
+         */
+        post: operations["createServiceAccountToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/service-accounts/{id}/tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an access token of a service account
+         * @description The next request with the token gets 401.
+         */
+        delete: operations["revokeServiceAccountToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -2909,22 +3010,6 @@ export interface components {
             /** Format: date-time */
             validFrom?: string;
         };
-        CreateInBody: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example https://example.com/api/v1/schemas/CreateInBody.json
-             */
-            readonly $schema?: string;
-            /**
-             * Format: int64
-             * @description Default 90.
-             */
-            expiresInDays?: number;
-            name: string;
-            /** @description read reads; propose proposes findings and reports problems. Default read. */
-            scopes?: ("read" | "propose")[];
-        };
         CreateInputBody: {
             /**
              * Format: uri
@@ -2937,16 +3022,19 @@ export interface components {
             /** @enum {string} */
             role: "member" | "reviewer" | "admin";
         };
-        CreateOutBody: {
+        CreateInputBody1: {
             /**
              * Format: uri
              * @description A URL to the JSON Schema for this object.
-             * @example https://example.com/api/v1/schemas/CreateOutBody.json
+             * @example https://example.com/api/v1/schemas/CreateInputBody1.json
              */
             readonly $schema?: string;
-            token: components["schemas"]["Token"];
-            /** @description The token value. It shows only in this response. */
-            value: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description An active person who answers for the service account.
+             */
+            ownerId: string;
         };
         CreateOutputBody: {
             /**
@@ -2968,6 +3056,17 @@ export interface components {
             role: string;
             /** @description The invite link. It shows only once. */
             url: string;
+        };
+        CreatedToken: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/CreatedToken.json
+             */
+            readonly $schema?: string;
+            token: components["schemas"]["Token"];
+            /** @description The token value. It shows only in this response. */
+            value: string;
         };
         DecisionView: {
             /** Format: date-time */
@@ -3233,6 +3332,11 @@ export interface components {
             /** @enum {string} */
             kind: "openai" | "decisions";
             name: string;
+            /**
+             * Format: double
+             * @description The requests per second that all processes together send. Leave it out for no limit, which fits a self-hosted endpoint.
+             */
+            ratePerSecond?: number;
         };
         EndpointRecord: {
             baseUrl: string;
@@ -3243,6 +3347,11 @@ export interface components {
             /** @enum {string} */
             kind: "openai" | "decisions";
             name: string;
+            /**
+             * Format: double
+             * @description The requests per second that all processes together send. Null means no limit.
+             */
+            ratePerSecond: number | null;
             /** Format: date-time */
             updatedAt: string;
         };
@@ -3788,13 +3897,22 @@ export interface components {
              * @example https://example.com/api/v1/schemas/ListOutputBody2.json
              */
             readonly $schema?: string;
-            settings: components["schemas"]["Setting"][];
+            serviceAccounts: components["schemas"]["ServiceAccount"][];
         };
         ListOutputBody3: {
             /**
              * Format: uri
              * @description A URL to the JSON Schema for this object.
              * @example https://example.com/api/v1/schemas/ListOutputBody3.json
+             */
+            readonly $schema?: string;
+            settings: components["schemas"]["Setting"][];
+        };
+        ListOutputBody4: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ListOutputBody4.json
              */
             readonly $schema?: string;
             entries: components["schemas"]["Record"][];
@@ -3928,6 +4046,22 @@ export interface components {
             readonly $schema?: string;
             name: string;
         };
+        NewToken: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/NewToken.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Default 90.
+             */
+            expiresInDays?: number;
+            name: string;
+            /** @description read reads; propose proposes findings and reports problems. Default read. */
+            scopes?: ("read" | "propose")[];
+        };
         Node: {
             key: string;
             name: string;
@@ -3977,6 +4111,16 @@ export interface components {
             readonly $schema?: string;
             checks: components["schemas"]["Check"][];
             ok: boolean;
+        };
+        OwnerInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/OwnerInputBody.json
+             */
+            readonly $schema?: string;
+            /** Format: uuid */
+            ownerId: string;
         };
         Page: {
             /**
@@ -4636,6 +4780,40 @@ export interface components {
             hit?: boolean;
             text: string;
         };
+        ServiceAccount: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example https://example.com/api/v1/schemas/ServiceAccount.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description Generated in the domain service.invalid. No mail reaches it. */
+            email: string;
+            groups: components["schemas"]["ServiceAccountGroup"][];
+            id: string;
+            name: string;
+            owner: components["schemas"]["ServiceAccountOwner"];
+            /** @enum {string} */
+            status: "active" | "deactivated";
+            tokens: components["schemas"]["Token"][];
+        };
+        ServiceAccountGroup: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+        };
+        ServiceAccountOwner: {
+            email: string;
+            id: string;
+            name: string;
+            /**
+             * @description The tokens of the service account keep working when the owner is deactivated.
+             * @enum {string}
+             */
+            status: "active" | "deactivated";
+        };
         Session: {
             /** Format: date-time */
             createdAt: string;
@@ -5138,6 +5316,11 @@ export interface components {
             createdAt: string;
             email: string;
             id: string;
+            /**
+             * @description service is a service account. It cannot sign in.
+             * @enum {string}
+             */
+            kind: "person" | "service";
             name: string;
             /** @enum {string} */
             role: "member" | "reviewer" | "admin";
@@ -5900,7 +6083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListOutputBody3"];
+                    "application/json": components["schemas"]["ListOutputBody4"];
                 };
             };
             /** @description Error */
@@ -9281,7 +9464,7 @@ export interface operations {
             };
         };
     };
-    listSettings: {
+    listServiceAccounts: {
         parameters: {
             query?: never;
             header?: never;
@@ -9297,6 +9480,199 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListOutputBody2"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInputBody1"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deactivateServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setServiceAccountOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createServiceAccountToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewToken"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedToken"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revokeServiceAccountToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                tokenId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListOutputBody3"];
                 };
             };
             /** @description Error */
@@ -9760,7 +10136,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateInBody"];
+                "application/json": components["schemas"]["NewToken"];
             };
         };
         responses: {
@@ -9770,7 +10146,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreateOutBody"];
+                    "application/json": components["schemas"]["CreatedToken"];
                 };
             };
             /** @description Error */

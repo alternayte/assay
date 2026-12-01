@@ -89,6 +89,8 @@ type Options struct {
 	Auth auth.Options
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// NoChangeSettle lists changes for agents at once. Only tests set it.
+	NoChangeSettle bool
 
 	// workers adds job workers. Only package tests set it.
 	workers func(*river.Workers)
@@ -163,14 +165,18 @@ func (s *Server) services() error {
 	s.settings = &settings.Service{Pool: s.pool, Now: s.now, Defs: []settings.Def{settings.SMTP, Retention, syncer.Rules, syncer.Attachments, claims.PrioritySetting, resolve.TermSetting,
 		pages.Setting, design.Setting, signIn, agentsSetting}}
 	s.mailer = &settings.Mailer{Service: s.settings, Secrets: s.secrets}
+	s.tokens = &tokens.Service{Pool: s.pool, Keys: s.auth.Keys, Now: s.now}
 	s.users = &users.Service{Pool: s.pool, Auth: s.auth, BaseURL: s.cfg.BaseURL, SetupToken: s.cfg.SetupToken, Now: s.now, Mail: s.mailer.Send,
-		AdminStatus: s.sso.AdminStatus}
+		AdminStatus: s.sso.AdminStatus, Tokens: s.tokens}
+	// The service account hooks run first: a service account never reaches
+	// the directory record of an SSO sign-in.
+	s.users.Install(s.auth)
 	s.sso.Install(s.auth)
 	s.models = &models.Gateway{Pool: s.pool, Secrets: s.secrets, Outbound: s.cfg.Outbound, Now: s.now}
 	s.sync = &syncer.Service{Pool: s.pool, Secrets: s.secrets, Outbound: s.cfg.Outbound, Log: s.log, Now: s.now, Metrics: syncer.NewMetrics(),
 		DemoURL: s.cfg.DemoURL, AtlassianAPI: s.cfg.AtlassianAPI,
 		AtlassianMedia: s.cfg.AtlassianMedia, EntraAuthority: s.cfg.EntraAuthority, BaseURL: s.cfg.BaseURL}
-	s.embedder = &content.Embedder{Pool: s.pool, Models: s.models, Log: s.log, Shards: orDefault(s.cfg.EmbedShards, 4)}
+	s.embedder = &content.Embedder{Pool: s.pool, Models: s.models, Log: s.log}
 	s.vocab = &vocab.Service{Pool: s.pool}
 	s.search = &search.Service{Pool: s.pool, Models: s.models, Vocab: s.vocab, Log: s.log}
 	s.entities = &entities.Service{Pool: s.pool, Now: s.now}
@@ -178,12 +184,11 @@ func (s *Server) services() error {
 	s.extract = &extract.Service{Pool: s.pool, Models: s.models, Log: s.log, Metrics: extract.NewMetrics()}
 	s.registry = &registry.Service{Pool: s.pool, Log: s.log, Now: s.now}
 	s.entities.Rename = s.registry.Rename
-	s.review = &review.Service{Pool: s.pool, Now: s.now}
+	s.review = &review.Service{Pool: s.pool, Now: s.now, NoSettle: s.opts.NoChangeSettle}
 	s.resolve = &resolve.Service{Pool: s.pool, Models: s.models, Entities: s.entities, Log: s.log, Now: s.now,
 		Apply: map[string]resolve.ApplyFunc{"term_edit": s.registry.ApplyTermEdit, "new_term": s.registry.ApplyNewTerm,
 			"correction": s.review.ApplyCorrection}, CreateSystem: s.registry.CreateSystem}
 	s.review.Resolve = s.resolve
-	s.tokens = &tokens.Service{Pool: s.pool, Keys: s.auth.Keys, Now: s.now}
 	s.pages = &pages.Service{Pool: s.pool, Models: s.models, Entities: s.entities, Vocab: s.vocab, Extract: s.extract, Log: s.log, Now: s.now}
 	s.design = &design.Service{Pool: s.pool, Models: s.models, Entities: s.entities, Vocab: s.vocab, Resolve: s.resolve, Log: s.log, Now: s.now}
 	s.resolve.Apply["design_edit"] = s.design.ApplyEdit

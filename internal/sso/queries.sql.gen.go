@@ -145,6 +145,7 @@ SELECT d.user_id, d.subject, d.directory_enabled, d.disabled_by_sync, u.disabled
 FROM directory_users d
 JOIN auth_users u ON u.id = d.user_id
 WHERE d.provider = $1
+  AND NOT EXISTS (SELECT 1 FROM service_accounts sa WHERE sa.user_id = d.user_id)
 ORDER BY d.subject
 `
 
@@ -157,6 +158,7 @@ type ListDirectoryUsersRow struct {
 	Email            string
 }
 
+// A service account is not in the directory. The sync skips it.
 func (q *Queries) ListDirectoryUsers(ctx context.Context, provider string) ([]ListDirectoryUsersRow, error) {
 	rows, err := q.db.Query(ctx, listDirectoryUsers, provider)
 	if err != nil {

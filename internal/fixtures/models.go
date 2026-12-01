@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -31,6 +32,7 @@ type Request struct {
 	Path   string
 	Header http.Header
 	Body   map[string]any
+	At     time.Time
 }
 
 // Reply is a scripted response.
@@ -129,7 +131,7 @@ func (m *Models) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.Unmarshal(raw, &body)
 	m.mu.Lock()
-	m.requests = append(m.requests, Request{Method: r.Method, Path: path, Header: r.Header.Clone(), Body: body})
+	m.requests = append(m.requests, Request{Method: r.Method, Path: path, Header: r.Header.Clone(), Body: body, At: time.Now()})
 	m.mu.Unlock()
 
 	if r.Header.Get("Authorization") != "Bearer "+FakeKey {

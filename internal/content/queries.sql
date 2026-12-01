@@ -346,3 +346,13 @@ WHERE item_id = ANY(@item_ids::bigint[]) AND kind = 'passage' AND source_type = 
 -- name: DeleteInferredEvidence :exec
 -- vis:system
 DELETE FROM claim_evidence WHERE item_id = ANY(@item_ids::bigint[]) AND kind = 'passage' AND source_type = 'decision';
+
+-- name: VisibleVersionAt :one
+-- The version of a visible item with the newest creation at or before
+-- @as_of.
+SELECT v.title, v.body, v.source_updated_at, v.created_at, i.kind, i.external_id
+FROM source_versions v
+JOIN source_items i ON i.id = v.item_id AND i.connection_id = ANY(@visible::bigint[])
+WHERE v.item_id = @item_id AND v.connection_id = ANY(@visible::bigint[]) AND v.created_at <= @as_of::timestamptz
+ORDER BY v.created_at DESC, v.id DESC
+LIMIT 1;

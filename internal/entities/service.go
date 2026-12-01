@@ -204,29 +204,9 @@ func (s *Service) Get(ctx context.Context, vis visibility.Set, key string) (*Det
 	if d.AllowedTypes, err = s.AllowedTypes(ctx, members, d.Type); err != nil {
 		return nil, err
 	}
-	cs, err := claims.Load(ctx, s.Pool, vis, claims.Query{Subjects: members, Objects: members})
-	if err != nil {
+	if d.Claims, d.Incoming, d.Timeline, err = s.claimsOf(ctx, vis, members, nil); err != nil {
 		return nil, err
 	}
-	for _, c := range cs {
-		switch {
-		case !slices.Contains(members, c.SubjectID):
-			d.Incoming = append(d.Incoming, c)
-		case claims.Registry[c.Predicate].TimeScoped:
-			d.Timeline = append(d.Timeline, c)
-			if c.Current {
-				d.Claims = append(d.Claims, c)
-			}
-		default:
-			d.Claims = append(d.Claims, c)
-		}
-	}
-	slices.SortStableFunc(d.Timeline, func(a, b claims.Claim) int {
-		if a.Predicate != b.Predicate {
-			return strings.Compare(a.Predicate, b.Predicate)
-		}
-		return timeDesc(a.ValidFrom, b.ValidFrom)
-	})
 	srcs, err := q.VisibleSources(ctx, VisibleSourcesParams{Members: members, Visible: vis})
 	if err != nil {
 		return nil, err
@@ -240,6 +220,46 @@ func (s *Service) Get(ctx context.Context, vis visibility.Set, key string) (*Det
 	}
 	slices.SortStableFunc(d.Sources, func(a, b EntitySource) int { return timeDesc(a.UpdatedAt, b.UpdatedAt) })
 	return d, nil
+}
+
+// ClaimsAsOf returns the claims of an entity that existed at a time: the
+// claims with the entity as subject, and those with it as object.
+func (s *Service) ClaimsAsOf(ctx context.Context, vis visibility.Set, d *Detail, at time.Time) (out, incoming []claims.Claim, err error) {
+	out, incoming, _, err = s.claimsOf(ctx, vis, d.Members, &at)
+	return out, incoming, err
+}
+
+// claimsOf splits the visible claims of the members: claims with a member
+// as subject, with only the current value of a time-scoped predicate;
+// claims with a member as object; and the timeline of the time-scoped
+// predicates.
+func (s *Service) claimsOf(ctx context.Context, vis visibility.Set, members []int64, asOf *time.Time) (out, incoming, timeline []claims.Claim,
+	err error) {
+	cs, err := claims.Load(ctx, s.Pool, vis, claims.Query{Subjects: members, Objects: members, AsOf: asOf})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	out, incoming, timeline = []claims.Claim{}, []claims.Claim{}, []claims.Claim{}
+	for _, c := range cs {
+		switch {
+		case !slices.Contains(members, c.SubjectID):
+			incoming = append(incoming, c)
+		case claims.Registry[c.Predicate].TimeScoped:
+			timeline = append(timeline, c)
+			if c.Current {
+				out = append(out, c)
+			}
+		default:
+			out = append(out, c)
+		}
+	}
+	slices.SortStableFunc(timeline, func(a, b claims.Claim) int {
+		if a.Predicate != b.Predicate {
+			return strings.Compare(a.Predicate, b.Predicate)
+		}
+		return timeDesc(a.ValidFrom, b.ValidFrom)
+	})
+	return out, incoming, timeline, nil
 }
 
 func timeDesc(a, b *time.Time) int {

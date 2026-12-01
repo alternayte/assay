@@ -308,10 +308,12 @@ SELECT c.id, c.predicate, c.subject_id, s.key AS subject_key, s.type AS subject_
 FROM claims c
 JOIN entities s ON s.id = c.subject_id
 LEFT JOIN entities o ON o.id = c.object_entity_id
-WHERE c.retracted_at IS NULL
+WHERE (CASE WHEN $2::timestamptz IS NULL THEN c.retracted_at IS NULL
+            ELSE c.created_at <= $2::timestamptz
+                 AND (c.retracted_at IS NULL OR c.retracted_at > $2::timestamptz) END)
   AND EXISTS (SELECT 1 FROM entity_sources ss WHERE ss.entity_id = s.id AND ss.connection_id = ANY($1::bigint[]))
   AND (o.id IS NULL OR EXISTS (SELECT 1 FROM entity_sources os WHERE os.entity_id = o.id AND os.connection_id = ANY($1::bigint[])))
-  AND (c.subject_id = ANY($2::bigint[]) OR c.object_entity_id = ANY($3::bigint[]) OR c.id = ANY($4::bigint[]))
+  AND (c.subject_id = ANY($3::bigint[]) OR c.object_entity_id = ANY($4::bigint[]) OR c.id = ANY($5::bigint[]))
   AND EXISTS (SELECT 1 FROM claim_evidence e
               LEFT JOIN proposals p ON p.id = e.proposal_id
               WHERE e.claim_id = c.id AND e.connection_id = ANY($1::bigint[]) AND e.stance = 'supports'
@@ -321,6 +323,7 @@ ORDER BY c.id
 
 type VisibleClaimsParams struct {
 	Visible  []int64
+	AsOf     *time.Time
 	Subjects []int64
 	Objects  []int64
 	Ids      []int64
@@ -345,12 +348,15 @@ type VisibleClaimsRow struct {
 }
 
 // Claims with visible support whose subject is in @subjects, whose object
-// is in @objects, or whose ID is in @ids. Evidence of a rejected proposal,
-// or of one that needs evidence, is no support. Names are the best visible
-// aliases. Subject and object need a visible source.
+// is in @objects, or whose ID is in @ids. With @as_of, the claims that
+// existed then: created at or before it and not retracted by it. Evidence
+// of a rejected proposal, or of one that needs evidence, is no support.
+// Names are the best visible aliases. Subject and object need a visible
+// source.
 func (q *Queries) VisibleClaims(ctx context.Context, arg VisibleClaimsParams) ([]VisibleClaimsRow, error) {
 	rows, err := q.db.Query(ctx, visibleClaims,
 		arg.Visible,
+		arg.AsOf,
 		arg.Subjects,
 		arg.Objects,
 		arg.Ids,

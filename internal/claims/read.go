@@ -97,11 +97,13 @@ func ReadPriority(ctx context.Context, db settings.DBTX) (Priority, error) {
 	return p, nil
 }
 
-// Query selects claims: by subject, by object or by ID.
+// Query selects claims: by subject, by object or by ID. With AsOf, it
+// selects the claims that existed at that time.
 type Query struct {
 	Subjects []int64
 	Objects  []int64
 	IDs      []int64
+	AsOf     *time.Time
 }
 
 // DB is what Load needs: the claim queries and the settings.
@@ -132,7 +134,7 @@ func Load(ctx context.Context, db DB, vis visibility.Set, q Query) ([]Claim, err
 	}
 	group := slices.Clone(want)
 	if len(more) > 0 {
-		extra, err := load(ctx, db, vis, Query{Subjects: more})
+		extra, err := load(ctx, db, vis, Query{Subjects: more, AsOf: q.AsOf})
 		if err != nil {
 			return nil, err
 		}
@@ -153,7 +155,7 @@ func Load(ctx context.Context, db DB, vis visibility.Set, q Query) ([]Claim, err
 }
 
 func load(ctx context.Context, db DBTX, vis visibility.Set, q Query) ([]Claim, error) {
-	rows, err := New(db).VisibleClaims(ctx, VisibleClaimsParams{Visible: vis, Subjects: orEmpty(q.Subjects),
+	rows, err := New(db).VisibleClaims(ctx, VisibleClaimsParams{Visible: vis, AsOf: q.AsOf, Subjects: orEmpty(q.Subjects),
 		Objects: orEmpty(q.Objects), Ids: orEmpty(q.IDs)})
 	if err != nil {
 		return nil, err

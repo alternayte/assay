@@ -185,7 +185,7 @@ func (s *Service) Report(ctx context.Context, vis visibility.Set, claimID int64,
 			}
 		}
 		return audit.Write(ctx, tx, audit.Entry{Action: "review.report", Target: fmt.Sprintf("claim:%d", c.ID),
-			Details: map[string]any{"proposal": id, "problem": r.Problem}, Connections: conns})
+			Details: map[string]any{"proposal": id, "problem": r.Problem, "via": via}, Connections: conns})
 	})
 	return id, err
 }

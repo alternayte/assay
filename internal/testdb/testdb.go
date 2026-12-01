@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net/url"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,15 @@ import (
 // PostgresImage is the image that tests and Compose use.
 const PostgresImage = "pgvector/pgvector:pg17"
 
+// image is the image of the test server. ASSAY_TEST_POSTGRES_IMAGE selects
+// another, such as the oldest supported version.
+func image() string {
+	if v := os.Getenv("ASSAY_TEST_POSTGRES_IMAGE"); v != "" {
+		return v
+	}
+	return PostgresImage
+}
+
 var (
 	once    sync.Once
 	baseURL string
@@ -32,7 +42,7 @@ func server(t testing.TB) string {
 	t.Helper()
 	once.Do(func() {
 		ctx := context.Background()
-		c, err := tcpostgres.Run(ctx, PostgresImage,
+		c, err := tcpostgres.Run(ctx, image(),
 			tcpostgres.WithDatabase("assay"),
 			tcpostgres.WithUsername("assay"),
 			tcpostgres.WithPassword("assay"),

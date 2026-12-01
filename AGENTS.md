@@ -12,7 +12,7 @@ People use the web app, and AI agents use MCP and REST with the permissions of t
 - `deploy/helm/assay` is the Helm chart. `just helm` lints it and `just helm-smoke` installs it into kind.
 
 ## Test
-- `just test` runs the unit and integration tests against PostgreSQL in testcontainers. Docker must run.
+- `just test` runs the unit and integration tests against PostgreSQL in testcontainers. Docker must run. ASSAY_TEST_POSTGRES_IMAGE selects another image, such as `pgvector/pgvector:pg16`, the oldest supported version.
 - `just e2e`, `just smoke` and `just bench` run the browser, install and benchmark layers.
 - `just contract` and `just bench` select tests from files with the build tag contract or bench.
 - `just gen` regenerates sqlc code, the OpenAPI document and the TypeScript client after a query or route change.

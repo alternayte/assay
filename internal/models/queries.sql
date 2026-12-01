@@ -1,17 +1,19 @@
 -- name: ListEndpoints :many
-SELECT e.id, e.name, e.kind, e.base_url, e.extra, (e.secret_id IS NOT NULL)::bool AS has_key, e.updated_at
+SELECT e.id, e.name, e.kind, e.base_url, e.extra, e.rate_per_second, (e.secret_id IS NOT NULL)::bool AS has_key, e.updated_at
 FROM model_endpoints e
 ORDER BY lower(e.name);
 
 -- name: GetEndpoint :one
-SELECT id, name, kind, base_url, extra, secret_id FROM model_endpoints WHERE id = @id;
+SELECT id, name, kind, base_url, extra, rate_per_second, secret_id FROM model_endpoints WHERE id = @id;
 
 -- name: InsertEndpoint :one
-INSERT INTO model_endpoints (name, kind, base_url, extra) VALUES (@name, @kind, @base_url, @extra)
+INSERT INTO model_endpoints (name, kind, base_url, extra, rate_per_second)
+VALUES (@name, @kind, @base_url, @extra, sqlc.narg('rate_per_second')::float8)
 RETURNING id;
 
 -- name: UpdateEndpoint :execrows
-UPDATE model_endpoints SET name = @name, kind = @kind, base_url = @base_url, extra = @extra, updated_at = now()
+UPDATE model_endpoints SET name = @name, kind = @kind, base_url = @base_url, extra = @extra,
+                           rate_per_second = sqlc.narg('rate_per_second')::float8, updated_at = now()
 WHERE id = @id;
 
 -- name: SetEndpointSecret :exec
@@ -33,7 +35,7 @@ ORDER BY array_position(ARRAY['answer','extract','compile','embed','rerank','dec
 SELECT f.function, f.endpoint_id, f.model, f.params,
        f.price_in_per_mtok::float8 AS price_in, f.price_out_per_mtok::float8 AS price_out,
        f.monthly_budget_usd::float8 AS budget, f.enabled,
-       e.kind AS endpoint_kind, e.base_url, e.extra, e.secret_id
+       e.kind AS endpoint_kind, e.base_url, e.extra, e.secret_id, e.rate_per_second
 FROM model_functions f
 LEFT JOIN model_endpoints e ON e.id = f.endpoint_id
 WHERE f.function = @function;
@@ -94,3 +96,23 @@ UPDATE embedding_spaces SET done = done + @n, error = '' WHERE id = @id;
 
 -- name: SetSpaceError :exec
 UPDATE embedding_spaces SET error = @error WHERE id = @id;
+
+-- name: ReserveEndpointSlot :one
+-- Takes the next request slot of an endpoint for all processes and returns
+-- the seconds until it starts.
+INSERT INTO model_endpoint_rates AS r (endpoint_id, next_at)
+VALUES (@endpoint_id, now() + make_interval(secs => @every::float8))
+ON CONFLICT (endpoint_id) DO UPDATE SET next_at = greatest(r.next_at, now()) + make_interval(secs => @every::float8)
+RETURNING (extract(epoch FROM r.next_at - now()) - @every::float8)::float8 AS wait;
+
+-- name: EndpointHeldFor :one
+-- The seconds until the hold of an endpoint ends, or 0.
+SELECT coalesce((SELECT greatest(extract(epoch FROM held_until - now()), 0)
+                 FROM model_endpoint_rates WHERE endpoint_id = @endpoint_id), 0)::float8 AS held;
+
+-- name: HoldEndpoint :exec
+-- Moves the next request slot of an endpoint past a Retry-After time.
+INSERT INTO model_endpoint_rates AS r (endpoint_id, next_at, held_until)
+VALUES (@endpoint_id, now() + make_interval(secs => @wait::float8), now() + make_interval(secs => @wait::float8))
+ON CONFLICT (endpoint_id) DO UPDATE SET next_at = greatest(r.next_at, excluded.next_at),
+                                        held_until = greatest(r.held_until, excluded.held_until);

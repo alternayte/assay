@@ -3233,6 +3233,11 @@ export interface components {
             /** @enum {string} */
             kind: "openai" | "decisions";
             name: string;
+            /**
+             * Format: double
+             * @description The requests per second that all processes together send. Leave it out for no limit, which fits a self-hosted endpoint.
+             */
+            ratePerSecond?: number;
         };
         EndpointRecord: {
             baseUrl: string;
@@ -3243,6 +3248,11 @@ export interface components {
             /** @enum {string} */
             kind: "openai" | "decisions";
             name: string;
+            /**
+             * Format: double
+             * @description The requests per second that all processes together send. Null means no limit.
+             */
+            ratePerSecond: number | null;
             /** Format: date-time */
             updatedAt: string;
         };

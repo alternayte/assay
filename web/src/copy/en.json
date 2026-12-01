@@ -341,6 +341,8 @@
     "keySet": "Key set",
     "noKey": "No key",
     "clearKey": "Remove the stored key",
+    "rate": "Requests per second",
+    "rateHint": "The limit for all Assay processes together. Leave empty for no limit, which fits a self-hosted endpoint.",
     "headers": "Extra headers",
     "headersHint": "One header per line, as Name: value.",
     "bodyDefaults": "Extra body fields",

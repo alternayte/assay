@@ -2320,6 +2320,13 @@
             "maxLength": 100,
             "minLength": 1,
             "type": "string"
+          },
+          "ratePerSecond": {
+            "description": "The requests per second that all processes together send. Leave it out for no limit, which fits a self-hosted endpoint.",
+            "exclusiveMinimum": 0,
+            "format": "double",
+            "maximum": 10000,
+            "type": "number"
           }
         },
         "required": [
@@ -2356,6 +2363,14 @@
           "name": {
             "type": "string"
           },
+          "ratePerSecond": {
+            "description": "The requests per second that all processes together send. Null means no limit.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -2368,6 +2383,7 @@
           "baseUrl",
           "hasKey",
           "extra",
+          "ratePerSecond",
           "updatedAt"
         ],
         "type": "object"

@@ -98,17 +98,31 @@ func (q *Queries) DeleteUsageBefore(ctx context.Context, before time.Time) (int6
 	return result.RowsAffected(), nil
 }
 
+const endpointHeldFor = `-- name: EndpointHeldFor :one
+SELECT coalesce((SELECT greatest(extract(epoch FROM held_until - now()), 0)
+                 FROM model_endpoint_rates WHERE endpoint_id = $1), 0)::float8 AS held
+`
+
+// The seconds until the hold of an endpoint ends, or 0.
+func (q *Queries) EndpointHeldFor(ctx context.Context, endpointID int64) (float64, error) {
+	row := q.db.QueryRow(ctx, endpointHeldFor, endpointID)
+	var held float64
+	err := row.Scan(&held)
+	return held, err
+}
+
 const getEndpoint = `-- name: GetEndpoint :one
-SELECT id, name, kind, base_url, extra, secret_id FROM model_endpoints WHERE id = $1
+SELECT id, name, kind, base_url, extra, rate_per_second, secret_id FROM model_endpoints WHERE id = $1
 `
 
 type GetEndpointRow struct {
-	ID       int64
-	Name     string
-	Kind     string
-	BaseUrl  string
-	Extra    json.RawMessage
-	SecretID *int64
+	ID            int64
+	Name          string
+	Kind          string
+	BaseUrl       string
+	Extra         json.RawMessage
+	RatePerSecond *float64
+	SecretID      *int64
 }
 
 func (q *Queries) GetEndpoint(ctx context.Context, id int64) (GetEndpointRow, error) {
@@ -120,6 +134,7 @@ func (q *Queries) GetEndpoint(ctx context.Context, id int64) (GetEndpointRow, er
 		&i.Kind,
 		&i.BaseUrl,
 		&i.Extra,
+		&i.RatePerSecond,
 		&i.SecretID,
 	)
 	return i, err
@@ -129,25 +144,26 @@ const getFunction = `-- name: GetFunction :one
 SELECT f.function, f.endpoint_id, f.model, f.params,
        f.price_in_per_mtok::float8 AS price_in, f.price_out_per_mtok::float8 AS price_out,
        f.monthly_budget_usd::float8 AS budget, f.enabled,
-       e.kind AS endpoint_kind, e.base_url, e.extra, e.secret_id
+       e.kind AS endpoint_kind, e.base_url, e.extra, e.secret_id, e.rate_per_second
 FROM model_functions f
 LEFT JOIN model_endpoints e ON e.id = f.endpoint_id
 WHERE f.function = $1
 `
 
 type GetFunctionRow struct {
-	Function     string
-	EndpointID   *int64
-	Model        string
-	Params       json.RawMessage
-	PriceIn      float64
-	PriceOut     float64
-	Budget       float64
-	Enabled      bool
-	EndpointKind *string
-	BaseUrl      *string
-	Extra        []byte
-	SecretID     *int64
+	Function      string
+	EndpointID    *int64
+	Model         string
+	Params        json.RawMessage
+	PriceIn       float64
+	PriceOut      float64
+	Budget        float64
+	Enabled       bool
+	EndpointKind  *string
+	BaseUrl       *string
+	Extra         []byte
+	SecretID      *int64
+	RatePerSecond *float64
 }
 
 func (q *Queries) GetFunction(ctx context.Context, function string) (GetFunctionRow, error) {
@@ -166,20 +182,41 @@ func (q *Queries) GetFunction(ctx context.Context, function string) (GetFunction
 		&i.BaseUrl,
 		&i.Extra,
 		&i.SecretID,
+		&i.RatePerSecond,
 	)
 	return i, err
 }
 
+const holdEndpoint = `-- name: HoldEndpoint :exec
+INSERT INTO model_endpoint_rates AS r (endpoint_id, next_at, held_until)
+VALUES ($1, now() + make_interval(secs => $2::float8), now() + make_interval(secs => $2::float8))
+ON CONFLICT (endpoint_id) DO UPDATE SET next_at = greatest(r.next_at, excluded.next_at),
+                                        held_until = greatest(r.held_until, excluded.held_until)
+`
+
+type HoldEndpointParams struct {
+	EndpointID int64
+	Wait       float64
+}
+
+// Moves the next request slot of an endpoint past a Retry-After time.
+func (q *Queries) HoldEndpoint(ctx context.Context, arg HoldEndpointParams) error {
+	_, err := q.db.Exec(ctx, holdEndpoint, arg.EndpointID, arg.Wait)
+	return err
+}
+
 const insertEndpoint = `-- name: InsertEndpoint :one
-INSERT INTO model_endpoints (name, kind, base_url, extra) VALUES ($1, $2, $3, $4)
+INSERT INTO model_endpoints (name, kind, base_url, extra, rate_per_second)
+VALUES ($1, $2, $3, $4, $5::float8)
 RETURNING id
 `
 
 type InsertEndpointParams struct {
-	Name    string
-	Kind    string
-	BaseUrl string
-	Extra   json.RawMessage
+	Name          string
+	Kind          string
+	BaseUrl       string
+	Extra         json.RawMessage
+	RatePerSecond *float64
 }
 
 func (q *Queries) InsertEndpoint(ctx context.Context, arg InsertEndpointParams) (int64, error) {
@@ -188,6 +225,7 @@ func (q *Queries) InsertEndpoint(ctx context.Context, arg InsertEndpointParams) 
 		arg.Kind,
 		arg.BaseUrl,
 		arg.Extra,
+		arg.RatePerSecond,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -267,19 +305,20 @@ func (q *Queries) InsertUsage(ctx context.Context, arg InsertUsageParams) error 
 }
 
 const listEndpoints = `-- name: ListEndpoints :many
-SELECT e.id, e.name, e.kind, e.base_url, e.extra, (e.secret_id IS NOT NULL)::bool AS has_key, e.updated_at
+SELECT e.id, e.name, e.kind, e.base_url, e.extra, e.rate_per_second, (e.secret_id IS NOT NULL)::bool AS has_key, e.updated_at
 FROM model_endpoints e
 ORDER BY lower(e.name)
 `
 
 type ListEndpointsRow struct {
-	ID        int64
-	Name      string
-	Kind      string
-	BaseUrl   string
-	Extra     json.RawMessage
-	HasKey    bool
-	UpdatedAt time.Time
+	ID            int64
+	Name          string
+	Kind          string
+	BaseUrl       string
+	Extra         json.RawMessage
+	RatePerSecond *float64
+	HasKey        bool
+	UpdatedAt     time.Time
 }
 
 func (q *Queries) ListEndpoints(ctx context.Context) ([]ListEndpointsRow, error) {
@@ -297,6 +336,7 @@ func (q *Queries) ListEndpoints(ctx context.Context) ([]ListEndpointsRow, error)
 			&i.Kind,
 			&i.BaseUrl,
 			&i.Extra,
+			&i.RatePerSecond,
 			&i.HasKey,
 			&i.UpdatedAt,
 		); err != nil {
@@ -419,6 +459,27 @@ func (q *Queries) MonthSpend(ctx context.Context, arg MonthSpendParams) (float64
 	return column_1, err
 }
 
+const reserveEndpointSlot = `-- name: ReserveEndpointSlot :one
+INSERT INTO model_endpoint_rates AS r (endpoint_id, next_at)
+VALUES ($1, now() + make_interval(secs => $2::float8))
+ON CONFLICT (endpoint_id) DO UPDATE SET next_at = greatest(r.next_at, now()) + make_interval(secs => $2::float8)
+RETURNING (extract(epoch FROM r.next_at - now()) - $2::float8)::float8 AS wait
+`
+
+type ReserveEndpointSlotParams struct {
+	EndpointID int64
+	Every      float64
+}
+
+// Takes the next request slot of an endpoint for all processes and returns
+// the seconds until it starts.
+func (q *Queries) ReserveEndpointSlot(ctx context.Context, arg ReserveEndpointSlotParams) (float64, error) {
+	row := q.db.QueryRow(ctx, reserveEndpointSlot, arg.EndpointID, arg.Every)
+	var wait float64
+	err := row.Scan(&wait)
+	return wait, err
+}
+
 const retireSpace = `-- name: RetireSpace :exec
 UPDATE embedding_spaces SET status = 'retired' WHERE id = $1
 `
@@ -521,16 +582,18 @@ func (q *Queries) SpendByFunction(ctx context.Context, monthStart time.Time) ([]
 }
 
 const updateEndpoint = `-- name: UpdateEndpoint :execrows
-UPDATE model_endpoints SET name = $1, kind = $2, base_url = $3, extra = $4, updated_at = now()
-WHERE id = $5
+UPDATE model_endpoints SET name = $1, kind = $2, base_url = $3, extra = $4,
+                           rate_per_second = $5::float8, updated_at = now()
+WHERE id = $6
 `
 
 type UpdateEndpointParams struct {
-	Name    string
-	Kind    string
-	BaseUrl string
-	Extra   json.RawMessage
-	ID      int64
+	Name          string
+	Kind          string
+	BaseUrl       string
+	Extra         json.RawMessage
+	RatePerSecond *float64
+	ID            int64
 }
 
 func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) (int64, error) {
@@ -539,6 +602,7 @@ func (q *Queries) UpdateEndpoint(ctx context.Context, arg UpdateEndpointParams) 
 		arg.Kind,
 		arg.BaseUrl,
 		arg.Extra,
+		arg.RatePerSecond,
 		arg.ID,
 	)
 	if err != nil {

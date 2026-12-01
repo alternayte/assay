@@ -20,6 +20,8 @@ Each call retries twice on 429 and 5xx.
 
 An endpoint has a name, a kind, a base URL, a key, extra headers and body defaults. Assay stores the key encrypted. "Test" lists the models of the endpoint and makes one minimal call.
 
+The optional setting **Requests per second** (`ratePerSecond`) limits the requests to the endpoint across all processes. Each request takes the next free slot in the database. An empty value means no limit, which fits a self-hosted endpoint. When the endpoint answers 429 or 503 with `Retry-After`, every process waits for that time. Assay does not cap the wait, because the provider sets it.
+
 ## Budgets and cost
 
 Each call records its tokens and its cost from the usage of the response and the prices of the function. Settings, Models shows the spend of the month per function. Assay refuses a call before it sends it when the spend of the month plus the estimate is above the budget. Admins then see a banner.

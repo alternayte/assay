@@ -35,6 +35,9 @@ test("SCN-CON-001 the wizard tests Confluence, lists spaces, sets a domain and s
 test("SCN-SYN-003 sync now and reconcile now add two runs and update the permissions check", async ({
   page,
 }) => {
+  // The test waits for two real runs, each with a wait of up to 30 s, so
+  // the default test timeout of 30 s is too short on a slow runner.
+  test.setTimeout(120_000);
   await signIn(page, owner);
   await page.goto("/settings/connections");
   await page.getByRole("link", { name: "acme-public" }).click();

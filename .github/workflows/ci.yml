@@ -17,9 +17,20 @@ jobs:
         with:
           # The release snapshot of the smoke test needs the tags.
           fetch-depth: 0
+      # Only the ci job on main saves the Go cache; each job restores it.
+      # With the setup-go cache, the first job to finish saved the key, and
+      # that was the helm job, without the tool and test builds.
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'justfile') }}
+          restore-keys: go-${{ runner.os }}-
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
@@ -32,6 +43,13 @@ jobs:
         run: cd web && bunx playwright install-deps chromium
       - name: Gate
         run: just ci
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'justfile') }}
       - name: Reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -49,6 +67,14 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'justfile') }}
+          restore-keys: go-${{ runner.os }}-
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
@@ -78,6 +104,14 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'justfile') }}
+          restore-keys: go-${{ runner.os }}-
       - uses: extractions/setup-just@v3
         with:
           just-version: 1.58.0

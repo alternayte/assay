@@ -14,6 +14,39 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'justfile') }}
+          restore-keys: go-${{ runner.os }}-
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The snapshot builds the binaries and both images while CI runs, so
+      # the release after the wait reuses the Go and buildx caches.
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: v2.18.3
+          args: release --snapshot --clean
+      - name: Install helm
+        run: GOBIN=$PWD/bin go install helm.sh/helm/v3/cmd/helm@v3.17.3
       # A tag publishes only a commit that passed CI. The step waits while
       # the ci run of the commit is queued or in progress.
       - name: Wait for CI on the tagged commit
@@ -43,22 +76,6 @@ jobs:
           done
           echo "CI did not finish on $SHA in time."
           exit 1
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
@@ -68,8 +85,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # The chart version follows the release: the chart of v1.5.0 is 1.5.0
       # and installs the image v1.5.0. It goes to the release and to GHCR.
-      - name: Install helm
-        run: GOBIN=$PWD/bin go install helm.sh/helm/v3/cmd/helm@v3.17.3
       - name: Package and publish the chart
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

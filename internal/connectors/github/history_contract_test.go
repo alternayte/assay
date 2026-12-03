@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -126,7 +127,7 @@ func TestSCN_CON_018_GitHubHistory(t *testing.T) {
 		t.Fatalf("the timeline cross-reference gives %+v", linked.Facts)
 	}
 	quoted(t, linked)
-	if _, err := k.Fetch(ctx, "acme/payments-api#pr/15"); err != connectors.ErrNotFound {
+	if _, err := k.Fetch(ctx, "acme/payments-api#pr/15"); !errors.Is(err, connectors.ErrNotFound) {
 		t.Fatalf("a closed pull request without a merge: %v", err)
 	}
 	issue, err := k.Fetch(ctx, "acme/payments-api#issue/12")
@@ -137,7 +138,7 @@ func TestSCN_CON_018_GitHubHistory(t *testing.T) {
 		t.Fatalf("issue %+v", issue)
 	}
 	quoted(t, issue)
-	if _, err := k.Fetch(ctx, "acme/payments-api#issue/14"); err != connectors.ErrNotFound {
+	if _, err := k.Fetch(ctx, "acme/payments-api#issue/14"); !errors.Is(err, connectors.ErrNotFound) {
 		t.Fatalf("a pull request as an issue: %v", err)
 	}
 

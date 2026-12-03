@@ -334,6 +334,9 @@ func (s *Sources) confluenceCloud(w http.ResponseWriter, r *http.Request, p stri
 			http.Error(w, `{"errors":[{"status":404,"code":"NOT_FOUND","title":"Not Found"}]}`, http.StatusNotFound)
 			return
 		}
+		if sub == "" && unseen(w, pg) {
+			return
+		}
 		switch sub {
 		case "":
 			writeJSON(w, http.StatusOK, s.pageV2(pg, r.URL.Query().Get("body-format") == "storage"))

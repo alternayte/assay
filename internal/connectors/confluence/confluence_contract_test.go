@@ -4,6 +4,7 @@ package confluence_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func TestSCN_CON_003_ConfluenceMarkdownMatchesGolden(t *testing.T) {
 	if runbook.Entity != nil {
 		t.Fatalf("a runbook is a %s", runbook.Entity.Type)
 	}
-	if _, err := k.Fetch(ctx, "9999"); err != connectors.ErrNotFound {
+	if _, err := k.Fetch(ctx, "9999"); !errors.Is(err, connectors.ErrNotFound) {
 		t.Fatalf("missing page: %v", err)
 	}
 }

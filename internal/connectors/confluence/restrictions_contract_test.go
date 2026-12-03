@@ -94,3 +94,48 @@ func TestSCN_CON_026_RestrictedPagesAreSkipped(t *testing.T) {
 		})
 	}
 }
+
+// SCN-CON-027: an ancestor in the trash (404) or one that the token cannot
+// view (403) does not fail the listing, and its readable children sync.
+func TestSCN_CON_027_UnseenAncestorDoesNotFailTheListing(t *testing.T) {
+	ctx := context.Background()
+	scope := []byte(`{"spaces":["ENG"]}`)
+	limits := connectors.Limits{MaxItemBytes: 512 << 10}
+	for _, status := range []int{404, 403} {
+		for _, cloud := range []bool{false, true} {
+			src, base := testkit.FakeSources(t)
+			// 1001 is the parent of 1002 and 1009.
+			src.UnseePage("1001", status)
+			open := func() (*confluence.Connector, error) {
+				return confluence.New(testkit.SourceClient(t, base+"/confluence"), scope, testkit.DefaultRules, limits)
+			}
+			id := func(id string) string { return id }
+			if cloud {
+				open = func() (*confluence.Connector, error) {
+					return confluence.NewCloud(cloudClient(t, base+fixtures.CloudSitePath, ""), scope, testkit.DefaultRules, limits)
+				}
+				id = fixtures.CloudPageID
+			}
+			k, err := open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			if err := k.ListIDs(ctx, connectors.Part{Key: "ENG"}, func(id string) error { ids = append(ids, id); return nil }); err != nil {
+				t.Fatalf("status %d cloud %v: listing: %v", status, cloud, err)
+			}
+			for _, want := range []string{id("1002"), id("1009"), id("1003")} {
+				if !slices.Contains(ids, want) {
+					t.Errorf("status %d cloud %v: the listing %v has no %s", status, cloud, ids, want)
+				}
+			}
+			if slices.Contains(ids, id("1001")) {
+				t.Errorf("status %d cloud %v: the listing holds the unseen 1001", status, cloud)
+			}
+			k, _ = open()
+			if _, err := k.Fetch(ctx, id("1002")); err != nil {
+				t.Errorf("status %d cloud %v: fetch of the child: %v", status, cloud, err)
+			}
+		}
+	}
+}

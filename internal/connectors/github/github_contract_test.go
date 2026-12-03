@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -116,10 +117,10 @@ func TestSCN_CON_004_GitHubIndexesOnlyMatchingFiles(t *testing.T) {
 			if err != nil || len(owners.Facts) != 1 || owners.Facts[0].Object.Name != "payments-team" {
 				t.Fatalf("CODEOWNERS %+v %v", owners, err)
 			}
-			if _, err := k.Fetch(ctx, "acme/payments-api:cmd/server/main.go"); err != connectors.ErrNotFound {
+			if _, err := k.Fetch(ctx, "acme/payments-api:cmd/server/main.go"); !errors.Is(err, connectors.ErrNotFound) {
 				t.Fatalf("a file outside the globs: %v", err)
 			}
-			if _, err := k.Fetch(ctx, "acme/other:README.md"); err != connectors.ErrNotFound {
+			if _, err := k.Fetch(ctx, "acme/other:README.md"); !errors.Is(err, connectors.ErrNotFound) {
 				t.Fatalf("a repository outside the scope: %v", err)
 			}
 		})

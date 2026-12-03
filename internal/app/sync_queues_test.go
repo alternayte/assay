@@ -47,7 +47,14 @@ func TestSCN_SYN_032_LongPartHoldsBackNoSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitRun(t, env, run, "running", 15*time.Second)
-	if n := env.Count("SELECT count(*) FROM sync_parts WHERE run_id = $1", run); n != 1 {
+	// The split marks the run running before it lists and writes the parts.
+	parts := "SELECT count(*) FROM sync_parts WHERE run_id = $1"
+	for end := time.Now().Add(15 * time.Second); env.Count(parts, run) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the run wrote no part")
+		}
+	}
+	if n := env.Count(parts, run); n != 1 {
 		t.Fatalf("the run has %d parts, want 1", n)
 	}
 }

@@ -4,6 +4,7 @@ package backstage_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -81,7 +82,7 @@ func TestSCN_CON_011_BackstageReadsTheCatalog(t *testing.T) {
 		t.Fatalf("fetch %+v, %v", it, err)
 	}
 	src.DeleteEntity("component:default/payments-api")
-	if _, err := k.Fetch(ctx, "component:default/payments-api"); err != connectors.ErrNotFound {
+	if _, err := k.Fetch(ctx, "component:default/payments-api"); !errors.Is(err, connectors.ErrNotFound) {
 		t.Fatalf("fetch of a removed entity: %v", err)
 	}
 }

@@ -38,6 +38,11 @@ type Page struct {
 	Body    string // storage format
 	// Restricted gives the page a read restriction to one group.
 	Restricted bool
+	// Unseen is the status that the source answers for the page and its
+	// restrictions: 404 for a page in the trash, 403 for a page that the
+	// token cannot view. Listings leave the page out, and its children still
+	// list it as an ancestor.
+	Unseen int
 }
 
 // Comment is a Jira comment.
@@ -473,6 +478,15 @@ func (s *Sources) RestrictPage(id string, restricted bool) {
 	defer s.mu.Unlock()
 	if p, ok := s.pages[id]; ok {
 		p.Restricted = restricted
+	}
+}
+
+// UnseePage sets the Unseen status of a page.
+func (s *Sources) UnseePage(id string, status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.pages[id]; ok {
+		p.Unseen = status
 	}
 }
 

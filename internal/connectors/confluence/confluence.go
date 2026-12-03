@@ -601,7 +601,8 @@ func (k *Connector) user(ctx context.Context, accountID string) (string, error) 
 	return name, nil
 }
 
-// title returns the title of a Cloud page by ID.
+// title returns the title of a Cloud page by ID. It is empty for an
+// ancestor in the trash or hidden from the token.
 func (k *Connector) title(ctx context.Context, id string) (string, error) {
 	k.mu.Lock()
 	t, ok := k.titles[id]
@@ -612,7 +613,7 @@ func (k *Connector) title(ctx context.Context, id string) (string, error) {
 	var v struct {
 		Title string `json:"title"`
 	}
-	if err := k.c.GetJSON(ctx, "/wiki/api/v2/pages/"+url.PathEscape(id), nil, &v); err != nil {
+	if err := k.c.GetJSON(ctx, "/wiki/api/v2/pages/"+url.PathEscape(id), nil, &v); err != nil && !unseenAncestor(err) {
 		return "", err
 	}
 	k.mu.Lock()
@@ -632,7 +633,9 @@ func (k *Connector) item(p *pageJSON) (*content.Item, error) {
 	}
 	ancestors := []string{}
 	for _, a := range p.Ancestors {
-		ancestors = append(ancestors, a.Title)
+		if a.Title != "" {
+			ancestors = append(ancestors, a.Title)
+		}
 	}
 	created, _ := time.Parse(time.RFC3339, p.History.CreatedDate)
 	updated, _ := time.Parse(time.RFC3339, p.Version.When)

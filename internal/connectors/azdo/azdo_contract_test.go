@@ -5,6 +5,7 @@ package azdo_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -82,7 +83,7 @@ func TestSCN_CON_019_AzdoHistory(t *testing.T) {
 	if paths, _ := pr.Metadata["changedPaths"].([]string); !slices.Equal(paths, []string{"src/Ledger.cs"}) {
 		t.Fatalf("changed paths %v", pr.Metadata["changedPaths"])
 	}
-	if _, err := k.Fetch(ctx, "Platform/ledger-service#pr/102"); err != connectors.ErrNotFound {
+	if _, err := k.Fetch(ctx, "Platform/ledger-service#pr/102"); !errors.Is(err, connectors.ErrNotFound) {
 		t.Fatalf("an active pull request: %v", err)
 	}
 

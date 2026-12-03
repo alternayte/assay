@@ -166,7 +166,7 @@ The extract model finds more claims in the text. See [models.md](models.md).
 - **Reconciliation** lists all IDs in scope, every 24 hours by default. It deletes the items that no longer exist and records the permissions check time.
 - Admins start a sync or a reconciliation from the connection page. The page shows the last and next sync, the counts, the errors and the run history.
 - A 401 or 403 pauses the connection and hides its content at once. After you fix the token and resume, the content shows again after a successful reconciliation.
-- A restricted item is skipped with the reason `restricted` in the run history. On Confluence, that is a page with a read restriction on the page or on one of its ancestors, and the attachments of that page. On Jira, that is an issue with a security level. A stored item that becomes restricted is deleted at the next sync that reads it, or at the next reconciliation.
+- A restricted item is skipped with the reason `restricted` in the run history. On Confluence, that is a page with a read restriction on the page or on one of its ancestors, and the attachments of that page. An ancestor in the trash, or one that the token cannot view, adds no restriction: Confluence would hide the page from the token if that ancestor had a restriction that leaves out the token. On Jira, that is an issue with a security level. A stored item that becomes restricted is deleted at the next sync that reads it, or at the next reconciliation.
 - Purge deletes all data of a connection.
 
 Connectors obey the rate limits of the connection (default 4 concurrent requests and 5 per second), `Retry-After`, and back off with jitter.

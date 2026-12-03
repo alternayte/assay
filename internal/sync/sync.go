@@ -349,6 +349,8 @@ func sourceError(err error) string {
 		return "GitHub refused the app credentials (" + refused.Msg + "). Check the client ID, the installation ID and the private key of the GitHub App."
 	case errors.Is(err, connectors.ErrUnauthorized) && errors.As(err, &se):
 		return fmt.Sprintf("The source refused the token with status %d for %s. Check the token and its permissions.", se.Status, se.Path)
+	case errors.Is(err, connectors.ErrNotFound) && errors.As(err, &se):
+		return fmt.Sprintf("The source returned 404 for %s. Check the base URL and that the object exists.", se.Path)
 	case errors.Is(err, connectors.ErrNotFound):
 		return "The source returned 404. Check the base URL."
 	case errors.As(err, &se) && se.RateLimit:

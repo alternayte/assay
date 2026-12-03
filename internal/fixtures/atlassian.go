@@ -154,6 +154,9 @@ func (s *Sources) confluence(w http.ResponseWriter, r *http.Request) {
 			pageNotFound(w)
 			return
 		}
+		if unseen(w, pg) {
+			return
+		}
 		writeJSON(w, http.StatusOK, s.expandPage(s.pageJSON(pg, false), pg, r.URL.Query().Get("expand"), false))
 	default:
 		http.NotFound(w, r)
@@ -191,6 +194,12 @@ func (s *Sources) restrictionRoute(w http.ResponseWriter, p string, cloud bool) 
 		pageNotFound(w)
 		return true
 	}
+	if pg.Unseen != 0 {
+		// Confluence answers 404 for the restrictions of a page in the trash
+		// and of a page that the token cannot view.
+		pageNotFound(w)
+		return true
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"operation": "read", "restrictions": restrictionsJSON(pg)})
 	return true
 }
@@ -209,6 +218,20 @@ func (s *Sources) expandPage(out map[string]any, pg *Page, expand string, cloud 
 		out["restrictions"] = map[string]any{"read": map[string]any{"operation": "read", "restrictions": restrictionsJSON(pg)}}
 	}
 	return out
+}
+
+// unseen answers the Unseen status of a page. It reports false for a page
+// that the token sees.
+func unseen(w http.ResponseWriter, pg *Page) bool {
+	switch pg.Unseen {
+	case 0:
+		return false
+	case http.StatusNotFound:
+		pageNotFound(w)
+	default:
+		writeJSON(w, pg.Unseen, map[string]any{"statusCode": pg.Unseen, "message": "The user may not view this content."})
+	}
+	return true
 }
 
 func pageNotFound(w http.ResponseWriter) {
@@ -233,7 +256,7 @@ func (s *Sources) searchPages(w http.ResponseWriter, r *http.Request, cloud bool
 	}
 	var all []*Page
 	for _, pg := range s.pages {
-		if keep(pg) {
+		if pg.Unseen == 0 && keep(pg) {
 			all = append(all, pg)
 		}
 	}

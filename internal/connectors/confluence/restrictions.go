@@ -3,7 +3,11 @@ package confluence
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/url"
+
+	"github.com/alternayte/assay/internal/connectors"
 )
 
 // restrictionExpand is the expansion of the read restrictions of a page in
@@ -64,6 +68,12 @@ func (k *Connector) setOwn(id string, restricted bool) {
 // restriction. The restrictions API does not return the restrictions that
 // a page inherits, so each ancestor is read. own is the restriction of the
 // page itself when the answer expanded it, or nil.
+//
+// An ancestor whose restrictions answer 404 or 403 adds no restriction: it
+// is in the trash, or the token cannot view it. Confluence applies the read
+// restriction of an ancestor to each descendant, so an ancestor restriction
+// that the token user is not in would hide the page from the token too, and
+// one that the token user is in would let the token view the ancestor.
 func (k *Connector) restricted(ctx context.Context, id string, own *pageRestrictions, ancestors []string) (bool, error) {
 	if own != nil {
 		k.setOwn(id, own.Read.Restrictions.any())
@@ -73,11 +83,22 @@ func (k *Connector) restricted(ctx context.Context, id string, own *pageRestrict
 		return r, err
 	}
 	for _, a := range ancestors {
-		if r, err := k.ownRestricted(ctx, a); err != nil || r {
+		r, err := k.ownRestricted(ctx, a)
+		if unseenAncestor(err) {
+			k.setOwn(a, false)
+			continue
+		}
+		if err != nil || r {
 			return r, err
 		}
 	}
 	return false, nil
+}
+
+func unseenAncestor(err error) bool {
+	var se *connectors.StatusError
+	return errors.Is(err, connectors.ErrNotFound) ||
+		errors.Is(err, connectors.ErrUnauthorized) && errors.As(err, &se) && se.Status == http.StatusForbidden
 }
 
 // pageRestricted reports whether a page by ID is restricted, with its own

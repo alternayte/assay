@@ -437,7 +437,7 @@ func (c *Client) once(ctx context.Context, method, target, path, accept string, 
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, -1, fmt.Errorf("%w: %w", ErrUnauthorized, &StatusError{Status: resp.StatusCode, Path: path})
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, -1, ErrNotFound
+		return nil, -1, fmt.Errorf("%w: %w", ErrNotFound, &StatusError{Status: resp.StatusCode, Path: path})
 	case resp.StatusCode >= 500:
 		return nil, retryAfter(resp.Header.Get("Retry-After")), &StatusError{Status: resp.StatusCode, Path: path}
 	case resp.StatusCode >= 300:

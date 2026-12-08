@@ -158,3 +158,18 @@ ORDER BY a.key;
 -- name: EntitiesByPrefix :many
 -- The entities whose keys match one of the LIKE patterns.
 SELECT id FROM entities WHERE key LIKE ANY(@prefixes::text[]) AND status <> 'merged' ORDER BY key LIMIT @lim;
+
+-- name: EntityKeysOf :many
+-- The keys of entities by ID, for the design page of a deep Ask context.
+SELECT e.id, e.key FROM entities e WHERE e.id = ANY(@ids::bigint[]);
+
+-- name: CodeItemRepository :one
+-- The repository entity with a design page that holds a visible source
+-- item.
+SELECT e.key
+FROM source_items i
+JOIN design_components c ON c.connection_id = i.connection_id AND c.repo = split_part(i.external_id, ':', 1)
+JOIN entities e ON e.id = c.entity_id
+WHERE i.id = @item_id AND i.connection_id = ANY(@visible::bigint[])
+ORDER BY e.id
+LIMIT 1;

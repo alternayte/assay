@@ -27,7 +27,7 @@ After setup, Assay creates the Acme connections and syncs them. To get answers, 
 ## What Assay does
 
 - **Connections** read Jira and Confluence Data Center, GitHub and Azure DevOps Server. They are read-only: Assay sends only GET and HEAD requests.
-- **Ask** answers a question from the sources and the claims, with a citation for each sentence. A drawer shows the passage of each citation.
+- **Ask** answers a question from the sources and the claims, with a citation for each sentence. A drawer shows the passage of each citation. A question about how something works gets a deep answer: a walkthrough in steps that also reads the design page and the chunks around each hit. Each answer can ask again in the other depth.
 - **Knowledge pages** show each entity (a service, a team, a person, an initiative, a term) with key facts, conflicts, decisions, a timeline and sources.
 - **Claims** are facts with evidence. Each claim has a status for the reader: Supported, Conflicting, Stale, Superseded or Proposed.
 - **Glossary** holds the approved terms, their synonyms and their owners. Terms in answers and pages show a popover with the definition.

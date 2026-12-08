@@ -47,11 +47,14 @@ func (s *Service) ToImprove(ctx context.Context, vis visibility.Set) ([]ImproveG
 	if err != nil {
 		return nil, err
 	}
-	norms := make([]string, len(rows))
+	ords, grams := []int32{}, []string{}
 	for i, r := range rows {
-		norms[i] = entities.NormalizeAlias(r.Text)
+		for _, g := range Grams(entities.NormalizeAlias(r.Text)) {
+			ords = append(ords, int32(i+1)) //nolint:gosec // At most ImproveMax.
+			grams = append(grams, g)
+		}
 	}
-	named, err := New(s.Pool).FirstMentioned(ctx, FirstMentionedParams{Visible: vis, Norms: norms})
+	named, err := New(s.Pool).FirstMentioned(ctx, FirstMentionedParams{Visible: vis, Ords: ords, Grams: grams})
 	if err != nil {
 		return nil, err
 	}

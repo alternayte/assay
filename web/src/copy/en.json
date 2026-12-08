@@ -743,6 +743,8 @@
     "submit": "Ask",
     "asking": "Answering",
     "answer": "Answer",
+    "deepAnswer": "Explain in depth",
+    "shortAnswer": "Short answer",
     "results": "Sources found",
     "resultsEmpty": "No source matches the question. Try other words, or check that your connections finished a sync.",
     "entities": "Things and terms",

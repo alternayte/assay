@@ -245,6 +245,22 @@ func TestSCN_MOD_007_RetriesAndTimeout(t *testing.T) {
 	if d := time.Since(start); d > 3*time.Second {
 		t.Fatalf("the timeout took %v", d)
 	}
+
+	// A stream that keeps sending runs past the timeout. A deep answer is
+	// longer than the timeout of the answer function.
+	fake.Reset()
+	fake.Queue("/v1/chat/completions", fixtures.Reply{Content: "one two three four five six", Pause: 100 * time.Millisecond})
+	res, err := g.ChatStream(ctx, models.Answer, req, func(string) {})
+	if err != nil || res.Content != "one two three four five six" {
+		t.Fatalf("a slow stream that keeps sending: %+v %v", res, err)
+	}
+	// A stream that stops sending ends after the timeout.
+	fake.Reset()
+	fake.Queue("/v1/chat/completions", fixtures.Reply{Content: "one two", Pause: time.Second})
+	if _, err := g.ChatStream(ctx, models.Answer, req, func(string) {}); err == nil ||
+		!strings.Contains(err.Error(), "sent nothing for 300ms") && !strings.Contains(err.Error(), "did not answer within 300ms") {
+		t.Fatalf("a stalled stream: %v", err)
+	}
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

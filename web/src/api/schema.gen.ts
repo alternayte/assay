@@ -2575,6 +2575,11 @@ export interface components {
             conflicts: components["schemas"]["ConflictBlock"][];
             /** Format: date-time */
             createdAt: string;
+            /**
+             * @description deep: a walkthrough in headed steps from a larger context.
+             * @enum {string}
+             */
+            depth: "short" | "deep";
             feedback?: components["schemas"]["Feedback"];
             links: components["schemas"]["Linked"];
             lint: components["schemas"]["Finding"][];
@@ -2631,6 +2636,11 @@ export interface components {
              * @example https://example.com/api/v1/schemas/AskInBody.json
              */
             readonly $schema?: string;
+            /**
+             * @description short or deep. Without it, a how question gets a deep answer and other questions get a short answer.
+             * @enum {string}
+             */
+            depth?: "short" | "deep";
             question: string;
             /**
              * Format: int64

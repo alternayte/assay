@@ -201,7 +201,7 @@ func (s *Server) services() error {
 	}
 	s.entities.Edited = s.pages.Invalidate
 	s.ask = &ask.Service{Pool: s.pool, Models: s.models, Search: s.search, Extract: s.extract, Vocab: s.vocab, Log: s.log, Now: s.now,
-		Orientation: s.pages.Orientation}
+		Orientation: s.pages.Orientation, Design: s.design.AskContext}
 	s.agents.Ask, s.agents.Entities, s.agents.Pages, s.agents.Design = s.ask, s.entities, s.pages, s.design
 	s.agents.Vocab, s.agents.Review = s.vocab, s.review
 	if s.cfg.Demo {

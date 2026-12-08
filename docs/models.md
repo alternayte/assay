@@ -14,6 +14,8 @@ Assay calls models through OpenAI-compatible HTTP endpoints. The default endpoin
 | `decide` | Typed decisions with probabilities | 15 s |
 | `design` | Design pages of repositories and systems | 120 s |
 
+A streamed answer uses the timeout for the wait for its first event and for each event after it. A long answer that keeps sending does not time out. A deep answer of Ask has a limit of 2500 output tokens and a short answer 600.
+
 Each call retries twice on 429 and 5xx.
 
 ## Endpoints

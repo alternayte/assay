@@ -13,11 +13,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/alternayte/assay/internal/entities"
 	"github.com/alternayte/assay/internal/models"
@@ -132,7 +134,7 @@ func (s *Service) Search(ctx context.Context, vis visibility.Set, text string, f
 		return nil, err
 	}
 	out.Entities = ents
-	lists, degraded, err := s.lists(ctx, vis, text, f)
+	lists, degraded, err := s.lists(ctx, vis, text, f, s.embed(ctx, text))
 	if err != nil {
 		return nil, err
 	}
@@ -193,29 +195,54 @@ func (s *Service) Chunks(ctx context.Context, vis visibility.Set, text string, n
 	if len(vis) == 0 || strings.TrimSpace(text) == "" {
 		return []Result{}, false, nil
 	}
-	var lists [][]hit
-	degraded := false
 	kinds := []bool{false}
 	if code {
 		kinds = append(kinds, true)
 	}
-	for _, k := range kinds {
-		ls, deg, err := s.lists(ctx, vis, text, Filters{Code: k})
-		if err != nil {
-			return nil, false, err
-		}
-		lists, degraded = append(lists, ls...), degraded || deg
-		// A question rarely matches all its words. Match any content word.
-		if ws := contentWords(text); ws != "" {
-			matches, err := New(s.Pool).FullTextAny(ctx, FullTextAnyParams{Words: ws, Visible: vis, Code: k, Lim: ListSize})
+	emb := s.embed(ctx, text)
+	// One group of lists per kind: the lists of the kind, then the list of
+	// the content words.
+	groups := make([][][]hit, len(kinds))
+	degs := make([]bool, len(kinds))
+	g, gctx := errgroup.WithContext(ctx)
+	for i, k := range kinds {
+		g.Go(func() error {
+			ls, deg, err := s.lists(gctx, vis, text, Filters{Code: k}, emb)
 			if err != nil {
-				return nil, false, err
+				return err
 			}
-			l := make([]hit, len(matches))
-			for i, r := range matches {
-				l[i] = hit{r.ChunkID, r.ItemID}
+			groups[i], degs[i] = ls, deg
+			return nil
+		})
+	}
+	words := contentWords(text)
+	anyLists := make([][]hit, len(kinds))
+	for i, k := range kinds {
+		if words == "" {
+			break
+		}
+		g.Go(func() error {
+			// A question rarely matches all its words. Match any content word.
+			matches, err := New(s.Pool).FullTextAny(gctx, FullTextAnyParams{Words: words, Visible: vis, Code: k, Lim: ListSize})
+			if err != nil {
+				return err
 			}
-			lists = append(lists, l)
+			anyLists[i] = make([]hit, len(matches))
+			for j, r := range matches {
+				anyLists[i][j] = hit{r.ChunkID, r.ItemID}
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, false, err
+	}
+	var lists [][]hit
+	degraded := false
+	for i := range kinds {
+		lists, degraded = append(lists, groups[i]...), degraded || degs[i]
+		if words != "" {
+			lists = append(lists, anyLists[i])
 		}
 	}
 	ids := make([][]int64, len(lists))
@@ -238,46 +265,90 @@ func (s *Service) Chunks(ctx context.Context, vis visibility.Set, text string, n
 
 type hit struct{ chunk, item int64 }
 
-// lists returns the full-text, trigram and vector lists.
-func (s *Service) lists(ctx context.Context, vis visibility.Set, text string, f Filters) ([][]hit, bool, error) {
-	q := New(s.Pool)
-	ft, err := q.FullText(ctx, FullTextParams{Query: text, Visible: vis, Code: f.Code, SourceType: f.SourceType, Connection: f.ConnectionID,
-		Since: f.Since, Domain: f.DomainID, EntityType: f.EntityType, Lim: ListSize})
-	if err != nil {
-		return nil, false, err
-	}
-	tg, err := q.TitleTrigram(ctx, TitleTrigramParams{Query: text, Visible: vis, Code: f.Code, SourceType: f.SourceType, Connection: f.ConnectionID,
-		Since: f.Since, Domain: f.DomainID, EntityType: f.EntityType, Lim: ListSize})
-	if err != nil {
-		return nil, false, err
-	}
-	lists := [][]hit{{}, {}}
-	for _, r := range ft {
-		lists[0] = append(lists[0], hit{r.ChunkID, r.ItemID})
-	}
+// embedding is the query vector of a search in the active space. space is
+// nil when no space is active.
+type embedding struct {
+	space *models.Space
+	vec   []float32
+	err   error
+}
+
+// embed starts the embedding call of a query and returns a function that
+// waits for it. One search embeds its query once, while the full-text
+// queries run.
+func (s *Service) embed(ctx context.Context, text string) func() embedding {
+	ch := make(chan embedding, 1)
+	go func() {
+		space, err := s.Models.ActiveSpace(ctx)
+		if err != nil || space == nil {
+			ch <- embedding{err: err}
+			return
+		}
+		v, err := s.Models.EmbedQuery(ctx, space, text)
+		ch <- embedding{space: space, vec: v, err: err}
+	}()
+	return sync.OnceValue(func() embedding { return <-ch })
+}
+
+// TitleSimilarity is the least word similarity of a title match.
+const TitleSimilarity = 0.4
+
+// lists returns the full-text, trigram, synonym and vector lists, in that
+// order. The queries run at once.
+func (s *Service) lists(ctx context.Context, vis visibility.Set, text string, f Filters, emb func() embedding) ([][]hit, bool, error) {
 	alts, err := s.expansions(ctx, vis, text)
 	if err != nil {
 		return nil, false, err
 	}
-	for _, alt := range alts {
-		rows, err := q.FullText(ctx, FullTextParams{Query: alt, Visible: vis, Code: f.Code, SourceType: f.SourceType, Connection: f.ConnectionID,
-			Since: f.Since, Domain: f.DomainID, EntityType: f.EntityType, Lim: ListSize})
-		if err != nil {
-			return nil, false, err
-		}
+	fullText := func(ctx context.Context, query string) ([]hit, error) {
+		rows, err := New(s.Pool).FullText(ctx, FullTextParams{Query: query, Visible: vis, Code: f.Code, SourceType: f.SourceType,
+			Connection: f.ConnectionID, Since: f.Since, Domain: f.DomainID, EntityType: f.EntityType, Lim: ListSize})
 		l := make([]hit, len(rows))
 		for i, r := range rows {
 			l[i] = hit{r.ChunkID, r.ItemID}
 		}
-		lists = append(lists, l)
+		return l, err
 	}
-	for _, r := range tg {
-		lists[1] = append(lists[1], hit{r.ChunkID, r.ItemID})
+	// The full-text list, the trigram list, then one list per synonym form.
+	lists := make([][]hit, 2+len(alts))
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		lists[0], err = fullText(gctx, text)
+		return err
+	})
+	g.Go(func() error {
+		return pgx.BeginFunc(gctx, s.Pool, func(tx pgx.Tx) error {
+			// The <% operator of TitleTrigram reads this threshold.
+			if _, err := tx.Exec(gctx, fmt.Sprintf("SET LOCAL pg_trgm.word_similarity_threshold = %g", TitleSimilarity)); err != nil {
+				return err
+			}
+			rows, err := New(tx).TitleTrigram(gctx, TitleTrigramParams{Query: text, Visible: vis, Code: f.Code, SourceType: f.SourceType,
+				Connection: f.ConnectionID, Since: f.Since, Domain: f.DomainID, EntityType: f.EntityType, Lim: ListSize})
+			lists[1] = make([]hit, len(rows))
+			for i, r := range rows {
+				lists[1][i] = hit{r.ChunkID, r.ItemID}
+			}
+			return err
+		})
+	})
+	for i, alt := range alts {
+		g.Go(func() (err error) {
+			lists[2+i], err = fullText(gctx, alt)
+			return err
+		})
 	}
-	vec, err := s.vector(ctx, vis, text, f)
-	if err != nil {
-		if !errors.Is(err, models.ErrDisabled) {
-			s.Log.Warn("vector search skipped", "reason", err.Error())
+	var vec []hit
+	var vecErr error
+	g.Go(func() error {
+		vec, vecErr = s.vector(gctx, vis, emb(), f)
+		return nil
+	})
+	if err := g.Wait(); err != nil {
+		return nil, false, err
+	}
+	if vecErr != nil {
+		if !errors.Is(vecErr, models.ErrDisabled) {
+			s.Log.Warn("vector search skipped", "reason", vecErr.Error())
 		}
 		return lists, true, nil
 	}
@@ -287,17 +358,13 @@ func (s *Service) lists(ctx context.Context, vis visibility.Set, text string, f 
 	return append(lists, vec), false, nil
 }
 
-// vector returns the nearest chunks in the active space, or nil when no
+// vector returns the nearest chunks to the query vector, or nil when no
 // space is active.
-func (s *Service) vector(ctx context.Context, vis visibility.Set, text string, f Filters) ([]hit, error) {
-	space, err := s.Models.ActiveSpace(ctx)
-	if err != nil || space == nil {
-		return nil, err
+func (s *Service) vector(ctx context.Context, vis visibility.Set, e embedding, f Filters) ([]hit, error) {
+	if e.err != nil || e.space == nil {
+		return nil, e.err
 	}
-	v, err := s.Models.EmbedQuery(ctx, space, text)
-	if err != nil {
-		return nil, err
-	}
+	space, v := e.space, e.vec
 	args := pgx.NamedArgs{"visible": []int64(vis), "vec": models.Vector(v), "lim": ListSize, "code": f.Code, "source_type": f.SourceType,
 		"connection": f.ConnectionID, "since": f.Since, "domain": f.DomainID, "entity_type": f.EntityType}
 	sql := fmt.Sprintf(`SELECT v.chunk_id, c.item_id
@@ -321,7 +388,7 @@ WHERE v.ref_kind = 'chunk' AND v.connection_id = ANY(@visible) AND c.connection_
 ORDER BY v.embedding <=> @vec::vector
 LIMIT @lim`, space.Table())
 	var out []hit
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		// The visible-set filter runs after the index scan. An iterative
 		// scan keeps going until the limit is reached.
 		if _, err := tx.Exec(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order; SET LOCAL hnsw.ef_search = 100"); err != nil {

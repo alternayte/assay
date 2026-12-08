@@ -531,6 +531,8 @@ type Live = {
   error?: boolean;
   pending: boolean;
   question: string;
+  /** The thread of a follow-up. Without it, the answer starts a new thread. */
+  threadId?: number;
 };
 
 /** The marks of the asker on one answer. A down mark takes a reason and the wrong-citation flag. */
@@ -693,6 +695,31 @@ function AnswerSheet({
   );
 }
 
+/** Asks the question of an answer again, in a new thread, with the other depth. */
+function OtherDepth({
+  answer,
+  disabled,
+  onAsk,
+}: {
+  answer: Answer;
+  disabled: boolean;
+  onAsk: (question: string, depth: Answer["depth"]) => void;
+}) {
+  const deep = answer.depth === "deep";
+  return (
+    <div>
+      <Button
+        variant="secondary"
+        size="sm"
+        disabled={disabled}
+        onClick={() => onAsk(answer.question, deep ? "short" : "deep")}
+      >
+        {deep ? t("ask.shortAnswer") : t("ask.deepAnswer")}
+      </Button>
+    </div>
+  );
+}
+
 const done = (a: Answer): Live => ({ draft: "", pending: false, answer: a, question: a.question });
 
 /** Ask: the home page. A question streams its answer; an ID opens its thread with a follow-up field. */
@@ -729,11 +756,11 @@ export function AskPage() {
   const setThread = (key: string, update: (th?: Thread) => Thread | undefined) =>
     qc.setQueryData<Thread>(["question", key], update);
 
-  const ask = async (q: string, threadId?: number) => {
+  const ask = async (q: string, threadId?: number, depth?: Answer["depth"]) => {
     abort.current?.abort();
     const ctl = new AbortController();
     abort.current = ctl;
-    let state: Live = { draft: "", pending: true, question: q };
+    let state: Live = { draft: "", pending: true, question: q, threadId };
     const update = (next: Partial<Live>) => {
       state = { ...state, ...next };
       setLive(state);
@@ -741,7 +768,7 @@ export function AskPage() {
     update({});
     try {
       const r = await api.POST("/api/v1/ask", {
-        body: { question: q, threadId },
+        body: { question: q, threadId, depth },
         parseAs: "stream",
         signal: ctl.signal,
       });
@@ -852,12 +879,17 @@ export function AskPage() {
               onOpen={setOpened}
               footer={
                 a.notice?.code === "hidden" ? undefined : (
-                  <Marks
-                    key={a.questionId}
-                    answer={a}
-                    privacy={a === last && !live}
-                    onSaved={saved(a.questionId)}
-                  />
+                  <>
+                    {a.markdown !== "" && (
+                      <OtherDepth answer={a} disabled={pending} onAsk={(q, d) => ask(q, undefined, d)} />
+                    )}
+                    <Marks
+                      key={a.questionId}
+                      answer={a}
+                      privacy={a === last && !live}
+                      onSaved={saved(a.questionId)}
+                    />
+                  </>
                 )
               }
             />
@@ -865,7 +897,7 @@ export function AskPage() {
           {live && (
             <AnswerSheet
               live={live}
-              title={thread ? t("ask.turn", { n: turns.length + 1 }) : t("ask.answer")}
+              title={live.threadId !== undefined ? t("ask.turn", { n: turns.length + 1 }) : t("ask.answer")}
               onOpen={setOpened}
             />
           )}

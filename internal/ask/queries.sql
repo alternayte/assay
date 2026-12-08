@@ -1,36 +1,39 @@
 -- name: MentionedEntities :many
 -- Visible entities with an alias that the question contains as whole words,
--- the longest match first.
+-- the longest match first. @grams are the word runs of the normalized
+-- question (Grams).
 SELECT a.entity_id
 FROM entity_aliases a
 JOIN entities e ON e.id = a.entity_id
-WHERE a.connection_id = ANY(@visible::bigint[])
+WHERE a.alias_norm = ANY(@grams::text[])
+  AND a.connection_id = ANY(@visible::bigint[])
   AND e.status <> 'merged'
   AND length(a.alias_norm) >= 3
-  AND strpos(' ' || @question_norm::text || ' ', ' ' || a.alias_norm || ' ') > 0
 GROUP BY a.entity_id
 ORDER BY max(length(a.alias_norm)) DESC, a.entity_id
 LIMIT 20;
 
 -- name: FirstMentioned :many
--- The first visible entity that each normalized question names, by the
--- order of MentionedEntities. ord is the 1-based position in norms.
-SELECT n.ord::integer AS ord, m.entity_id,
-       coalesce(entity_visible_key(m.entity_id, @visible::bigint[]), e.key)::text AS key,
-       coalesce(entity_display_name(m.entity_id, @visible::bigint[]), e.key)::text AS name
-FROM unnest(@norms::text[]) WITH ORDINALITY AS n(norm, ord)
-JOIN LATERAL (
-    SELECT a.entity_id
-    FROM entity_aliases a
+-- The first visible entity that each question names, by the order of
+-- MentionedEntities. @grams are the word runs of all the questions and
+-- @ords the 1-based position of the question of each run.
+WITH g AS (
+    SELECT DISTINCT t.ord, t.gram
+    FROM (SELECT unnest(@ords::integer[]) AS ord, unnest(@grams::text[]) AS gram) t
+), m AS (
+    SELECT DISTINCT ON (g.ord) g.ord, a.entity_id
+    FROM g
+    JOIN entity_aliases a ON a.alias_norm = g.gram
     JOIN entities x ON x.id = a.entity_id
     WHERE a.connection_id = ANY(@visible::bigint[])
       AND x.status <> 'merged'
       AND length(a.alias_norm) >= 3
-      AND strpos(' ' || n.norm || ' ', ' ' || a.alias_norm || ' ') > 0
-    GROUP BY a.entity_id
-    ORDER BY max(length(a.alias_norm)) DESC, a.entity_id
-    LIMIT 1
-) m ON true
+    ORDER BY g.ord, length(a.alias_norm) DESC, a.entity_id
+)
+SELECT m.ord::integer AS ord, m.entity_id,
+       coalesce(entity_visible_key(m.entity_id, @visible::bigint[]), e.key)::text AS key,
+       coalesce(entity_display_name(m.entity_id, @visible::bigint[]), e.key)::text AS name
+FROM m
 JOIN entities e ON e.id = m.entity_id;
 
 -- name: InsertQuestion :one
@@ -127,3 +130,18 @@ GROUP BY i.id, k.name, k.kind;
 SELECT coalesce(min(p.start_line), 0)::integer AS start_line, coalesce(max(p.end_line), 0)::integer AS end_line
 FROM passages p
 WHERE p.item_id = @item_id AND p.connection_id = ANY(@visible::bigint[]) AND encode(p.hash, 'hex') = ANY(@hashes::text[]);
+
+-- name: NeighbourChunks :many
+-- The chunks just before and after chunks of a deep context, in the same
+-- version of the item. of_chunk is the chunk that they are around. The
+-- text is the chunk without its title and heading prefix, as in Hits.
+SELECT n.id AS chunk_id, n.item_id, n.ordinal, c.id AS of_chunk, c.ordinal AS of_ordinal, n.heading_path,
+       substr(n.text, strpos(n.text, E'\n\n') + 2)::text AS text, n.passage_hashes, i.title, i.url, i.kind, i.source_updated_at,
+       i.connection_id, k.name AS connection_name, k.kind AS source_type
+FROM chunks c
+JOIN chunks n ON n.item_id = c.item_id AND n.version_id = c.version_id AND n.ordinal IN (c.ordinal - 1, c.ordinal + 1)
+JOIN source_items i ON i.id = n.item_id
+JOIN connections k ON k.id = i.connection_id
+WHERE c.id = ANY(@ids::bigint[]) AND c.connection_id = ANY(@visible::bigint[]) AND n.connection_id = ANY(@visible::bigint[])
+  AND i.connection_id = ANY(@visible::bigint[])
+ORDER BY c.id, n.ordinal;

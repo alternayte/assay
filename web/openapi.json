@@ -132,6 +132,14 @@
             "format": "date-time",
             "type": "string"
           },
+          "depth": {
+            "description": "deep: a walkthrough in headed steps from a larger context.",
+            "enum": [
+              "short",
+              "deep"
+            ],
+            "type": "string"
+          },
           "feedback": {
             "$ref": "#/components/schemas/Feedback"
           },
@@ -207,6 +215,7 @@
           "threadId",
           "turn",
           "question",
+          "depth",
           "markdown",
           "cited",
           "uncited",
@@ -283,6 +292,14 @@
             ],
             "format": "uri",
             "readOnly": true,
+            "type": "string"
+          },
+          "depth": {
+            "description": "short or deep. Without it, a how question gets a deep answer and other questions get a short answer.",
+            "enum": [
+              "short",
+              "deep"
+            ],
             "type": "string"
           },
           "question": {

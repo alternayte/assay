@@ -264,7 +264,7 @@ SELECT i.id AS item_id,
 FROM source_items i
 JOIN connections k ON k.id = i.connection_id
 WHERE i.connection_id = ANY($1::bigint[])
-  AND word_similarity(lower(unaccent($2::text)), lower(unaccent(i.title))) >= 0.4
+  AND lower(assay_unaccent($2::text)) <% lower(assay_unaccent(i.title))
   AND (i.kind = 'code') = $3::boolean
   AND ($4::text = '' OR k.kind = $4)
   AND ($5::bigint = 0 OR i.connection_id = $5)
@@ -277,7 +277,7 @@ WHERE i.connection_id = ANY($1::bigint[])
                   JOIN entities t ON t.id = cl.subject_id
                   WHERE ev.item_id = i.id AND ev.connection_id = ANY($1::bigint[]) AND t.type = $8))
   AND EXISTS (SELECT 1 FROM chunks c WHERE c.item_id = i.id AND c.connection_id = ANY($1::bigint[]))
-ORDER BY word_similarity(lower(unaccent($2::text)), lower(unaccent(i.title))) DESC, i.id
+ORDER BY word_similarity(lower(assay_unaccent($2::text)), lower(assay_unaccent(i.title))) DESC, i.id
 LIMIT $9
 `
 
@@ -299,6 +299,8 @@ type TitleTrigramRow struct {
 }
 
 // Items whose title is like the query, also when the query is misspelled.
+// The <% operator uses the index source_items_title_unaccent_trgm. The
+// caller sets pg_trgm.word_similarity_threshold to TitleSimilarity.
 func (q *Queries) TitleTrigram(ctx context.Context, arg TitleTrigramParams) ([]TitleTrigramRow, error) {
 	rows, err := q.db.Query(ctx, titleTrigram,
 		arg.Visible,

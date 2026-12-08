@@ -64,6 +64,7 @@ func (s *Service) Register(a huma.API) {
 		Body struct {
 			Question string `json:"question" minLength:"1" maxLength:"1000"`
 			ThreadID int64  `json:"threadId,omitempty" doc:"A thread of the caller. The question is a follow-up in it. A full thread starts a new thread."`
+			Depth    string `json:"depth,omitempty" enum:"short,deep" doc:"short or deep. Without it, a how question gets a deep answer and other questions get a short answer."`
 		}
 	}
 	op := huma.Operation{
@@ -94,7 +95,7 @@ func (s *Service) Register(a huma.API) {
 				send(ErrorEvent{Message: "The server cannot answer the question."})
 				return
 			}
-			ans, err := s.Ask(ctx, p.User.ID, vis, strings.TrimSpace(in.Body.Question), prior, Events{
+			ans, err := s.Ask(ctx, p.User.ID, vis, strings.TrimSpace(in.Body.Question), in.Body.Depth, prior, Events{
 				Results: func(es []search.Entity, rs []search.Result, degraded bool) {
 					send(ResultsEvent{Entities: es, Results: rs, Degraded: degraded})
 				},
@@ -261,7 +262,11 @@ func turnAnswer(vis visibility.Set, r ThreadTurnsRow) (Answer, error) {
 	_ = json.Unmarshal(r.Flags, &flags)
 	for _, c := range flags.Connections {
 		if !vis.Has(c) {
-			return Answer{QuestionID: r.ID, ThreadID: r.ThreadID, Turn: int(r.Turn), Question: r.Text, Feedback: fb, Cited: []string{},
+			depth := flags.Depth
+			if depth == "" {
+				depth = DepthShort
+			}
+			return Answer{QuestionID: r.ID, ThreadID: r.ThreadID, Turn: int(r.Turn), Question: r.Text, Depth: depth, Feedback: fb, Cited: []string{},
 				Uncited: []string{}, Conflicts: []ConflictBlock{}, Unknowns: []string{}, Sources: []Source{}, Claims: []ContextClaim{},
 				Results: []search.Result{}, Links: vocab.LinkText(nil, "", 0), Lint: []vocab.Finding{}, CreatedAt: r.CreatedAt,
 				Notice: hiddenAnswer}, nil
@@ -272,6 +277,9 @@ func turnAnswer(vis visibility.Set, r ThreadTurnsRow) (Answer, error) {
 		return Answer{}, err
 	}
 	a.QuestionID, a.ThreadID, a.Turn, a.Feedback = r.ID, r.ThreadID, int(r.Turn), fb
+	if a.Depth == "" {
+		a.Depth = DepthShort
+	}
 	return a, nil
 }
 

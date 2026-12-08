@@ -106,28 +106,30 @@ func (q *Queries) DeleteQuestionsBefore(ctx context.Context, before time.Time) (
 }
 
 const firstMentioned = `-- name: FirstMentioned :many
-SELECT n.ord::integer AS ord, m.entity_id,
-       coalesce(entity_visible_key(m.entity_id, $1::bigint[]), e.key)::text AS key,
-       coalesce(entity_display_name(m.entity_id, $1::bigint[]), e.key)::text AS name
-FROM unnest($2::text[]) WITH ORDINALITY AS n(norm, ord)
-JOIN LATERAL (
-    SELECT a.entity_id
-    FROM entity_aliases a
+WITH g AS (
+    SELECT DISTINCT t.ord, t.gram
+    FROM (SELECT unnest($2::integer[]) AS ord, unnest($3::text[]) AS gram) t
+), m AS (
+    SELECT DISTINCT ON (g.ord) g.ord, a.entity_id
+    FROM g
+    JOIN entity_aliases a ON a.alias_norm = g.gram
     JOIN entities x ON x.id = a.entity_id
     WHERE a.connection_id = ANY($1::bigint[])
       AND x.status <> 'merged'
       AND length(a.alias_norm) >= 3
-      AND strpos(' ' || n.norm || ' ', ' ' || a.alias_norm || ' ') > 0
-    GROUP BY a.entity_id
-    ORDER BY max(length(a.alias_norm)) DESC, a.entity_id
-    LIMIT 1
-) m ON true
+    ORDER BY g.ord, length(a.alias_norm) DESC, a.entity_id
+)
+SELECT m.ord::integer AS ord, m.entity_id,
+       coalesce(entity_visible_key(m.entity_id, $1::bigint[]), e.key)::text AS key,
+       coalesce(entity_display_name(m.entity_id, $1::bigint[]), e.key)::text AS name
+FROM m
 JOIN entities e ON e.id = m.entity_id
 `
 
 type FirstMentionedParams struct {
 	Visible []int64
-	Norms   []string
+	Ords    []int32
+	Grams   []string
 }
 
 type FirstMentionedRow struct {
@@ -137,10 +139,11 @@ type FirstMentionedRow struct {
 	Name     string
 }
 
-// The first visible entity that each normalized question names, by the
-// order of MentionedEntities. ord is the 1-based position in norms.
+// The first visible entity that each question names, by the order of
+// MentionedEntities. @grams are the word runs of all the questions and
+// @ords the 1-based position of the question of each run.
 func (q *Queries) FirstMentioned(ctx context.Context, arg FirstMentionedParams) ([]FirstMentionedRow, error) {
-	rows, err := q.db.Query(ctx, firstMentioned, arg.Visible, arg.Norms)
+	rows, err := q.db.Query(ctx, firstMentioned, arg.Visible, arg.Ords, arg.Grams)
 	if err != nil {
 		return nil, err
 	}
@@ -313,24 +316,25 @@ const mentionedEntities = `-- name: MentionedEntities :many
 SELECT a.entity_id
 FROM entity_aliases a
 JOIN entities e ON e.id = a.entity_id
-WHERE a.connection_id = ANY($1::bigint[])
+WHERE a.alias_norm = ANY($1::text[])
+  AND a.connection_id = ANY($2::bigint[])
   AND e.status <> 'merged'
   AND length(a.alias_norm) >= 3
-  AND strpos(' ' || $2::text || ' ', ' ' || a.alias_norm || ' ') > 0
 GROUP BY a.entity_id
 ORDER BY max(length(a.alias_norm)) DESC, a.entity_id
 LIMIT 20
 `
 
 type MentionedEntitiesParams struct {
-	Visible      []int64
-	QuestionNorm string
+	Grams   []string
+	Visible []int64
 }
 
 // Visible entities with an alias that the question contains as whole words,
-// the longest match first.
+// the longest match first. @grams are the word runs of the normalized
+// question (Grams).
 func (q *Queries) MentionedEntities(ctx context.Context, arg MentionedEntitiesParams) ([]int64, error) {
-	rows, err := q.db.Query(ctx, mentionedEntities, arg.Visible, arg.QuestionNorm)
+	rows, err := q.db.Query(ctx, mentionedEntities, arg.Grams, arg.Visible)
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +346,81 @@ func (q *Queries) MentionedEntities(ctx context.Context, arg MentionedEntitiesPa
 			return nil, err
 		}
 		items = append(items, entity_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const neighbourChunks = `-- name: NeighbourChunks :many
+SELECT n.id AS chunk_id, n.item_id, n.ordinal, c.id AS of_chunk, c.ordinal AS of_ordinal, n.heading_path,
+       substr(n.text, strpos(n.text, E'\n\n') + 2)::text AS text, n.passage_hashes, i.title, i.url, i.kind, i.source_updated_at,
+       i.connection_id, k.name AS connection_name, k.kind AS source_type
+FROM chunks c
+JOIN chunks n ON n.item_id = c.item_id AND n.version_id = c.version_id AND n.ordinal IN (c.ordinal - 1, c.ordinal + 1)
+JOIN source_items i ON i.id = n.item_id
+JOIN connections k ON k.id = i.connection_id
+WHERE c.id = ANY($1::bigint[]) AND c.connection_id = ANY($2::bigint[]) AND n.connection_id = ANY($2::bigint[])
+  AND i.connection_id = ANY($2::bigint[])
+ORDER BY c.id, n.ordinal
+`
+
+type NeighbourChunksParams struct {
+	Ids     []int64
+	Visible []int64
+}
+
+type NeighbourChunksRow struct {
+	ChunkID         int64
+	ItemID          int64
+	Ordinal         int32
+	OfChunk         int64
+	OfOrdinal       int32
+	HeadingPath     []string
+	Text            string
+	PassageHashes   [][]byte
+	Title           string
+	Url             string
+	Kind            string
+	SourceUpdatedAt *time.Time
+	ConnectionID    int64
+	ConnectionName  string
+	SourceType      string
+}
+
+// The chunks just before and after chunks of a deep context, in the same
+// version of the item. of_chunk is the chunk that they are around. The
+// text is the chunk without its title and heading prefix, as in Hits.
+func (q *Queries) NeighbourChunks(ctx context.Context, arg NeighbourChunksParams) ([]NeighbourChunksRow, error) {
+	rows, err := q.db.Query(ctx, neighbourChunks, arg.Ids, arg.Visible)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NeighbourChunksRow
+	for rows.Next() {
+		var i NeighbourChunksRow
+		if err := rows.Scan(
+			&i.ChunkID,
+			&i.ItemID,
+			&i.Ordinal,
+			&i.OfChunk,
+			&i.OfOrdinal,
+			&i.HeadingPath,
+			&i.Text,
+			&i.PassageHashes,
+			&i.Title,
+			&i.Url,
+			&i.Kind,
+			&i.SourceUpdatedAt,
+			&i.ConnectionID,
+			&i.ConnectionName,
+			&i.SourceType,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

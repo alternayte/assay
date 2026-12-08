@@ -58,15 +58,17 @@ LIMIT @lim;
 -- visible entities that they are about: the entity of the item and the
 -- subjects of claims with current evidence on it.
 WITH ch AS (
-    SELECT v.item_id, max(v.created_at)::timestamptz AS at, count(*) > 1 AS changed
+    SELECT v.item_id, max(v.created_at)::timestamptz AS at
     FROM source_versions v
-    WHERE v.connection_id = ANY(@visible::bigint[])
+    WHERE v.connection_id = ANY(@visible::bigint[]) AND v.created_at >= @since
     GROUP BY v.item_id
-    HAVING max(v.created_at) >= @since
     ORDER BY 2 DESC
     LIMIT 500
 )
-SELECT i.id, i.title, i.url, k.name AS connection, ch.at, ch.changed, e.id AS entity_id, e.key, e.type,
+SELECT i.id, i.title, i.url, k.name AS connection, ch.at,
+       (SELECT count(*) FROM (SELECT 1 FROM source_versions o
+                              WHERE o.item_id = ch.item_id AND o.connection_id = ANY(@visible::bigint[]) LIMIT 2) two) > 1 AS changed,
+       e.id AS entity_id, e.key, e.type,
        coalesce(entity_display_name(e.id, @visible::bigint[]), e.key)::text AS name
 FROM ch
 JOIN source_items i ON i.id = ch.item_id AND i.connection_id = ANY(@visible::bigint[])

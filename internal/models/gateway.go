@@ -438,6 +438,9 @@ func (t *target) withParams(body map[string]any) map[string]any {
 	return body
 }
 
+// errIdle ends a stream that sends nothing for its timeout.
+var errIdle = errors.New("models: idle stream")
+
 // stream sends a streaming request and calls onData with the data of each
 // server-sent event until [DONE]. It retries 429 and 5xx answers, but only
 // before the stream starts.
@@ -465,14 +468,20 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 	}
 	var cctx context.Context
 	var cancel context.CancelFunc
+	var idle *time.Timer
 	var resp *http.Response
 	for attempt := 0; ; attempt++ {
 		// The timeout starts after the request slot, so a wait for the rate
-		// or a Retry-After hold does not use it up.
+		// or a Retry-After hold does not use it up. It bounds the wait for
+		// the answer and for each event after it, not the whole stream: a
+		// long answer that keeps sending is not stuck.
 		if err := g.wait(ctx, t); err != nil {
 			return err
 		}
-		cctx, cancel = context.WithTimeout(ctx, timeout)
+		var stop context.CancelCauseFunc
+		cctx, stop = context.WithCancelCause(ctx)
+		idle = time.AfterFunc(timeout, func() { stop(errIdle) })
+		cancel = func() { idle.Stop(); stop(nil) }
 		req, err := http.NewRequestWithContext(cctx, http.MethodPost, t.baseURL+path, bytes.NewReader(payload))
 		if err != nil {
 			cancel()
@@ -488,7 +497,7 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 		}
 		resp, err = client.Do(req)
 		if err != nil {
-			timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+			timedOut := errors.Is(context.Cause(cctx), errIdle) && ctx.Err() == nil
 			cancel()
 			if timedOut {
 				return fmt.Errorf("models: %s did not answer within %s", t.function, timeout)
@@ -521,6 +530,7 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
+		idle.Reset(timeout)
 		line := sc.Text()
 		data, ok := strings.CutPrefix(line, "data:")
 		if !ok {
@@ -535,8 +545,8 @@ func (g *Gateway) stream(ctx context.Context, t *target, path string, body map[s
 		}
 	}
 	if err := sc.Err(); err != nil {
-		if errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-			return fmt.Errorf("models: %s did not finish within %s", t.function, timeout)
+		if errors.Is(context.Cause(cctx), errIdle) && ctx.Err() == nil {
+			return fmt.Errorf("models: %s sent nothing for %s", t.function, timeout)
 		}
 		return err
 	}

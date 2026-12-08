@@ -36,6 +36,30 @@ func (q *Queries) CodeConnection(ctx context.Context, id int64) (CodeConnectionR
 	return i, err
 }
 
+const codeItemRepository = `-- name: CodeItemRepository :one
+SELECT e.key
+FROM source_items i
+JOIN design_components c ON c.connection_id = i.connection_id AND c.repo = split_part(i.external_id, ':', 1)
+JOIN entities e ON e.id = c.entity_id
+WHERE i.id = $1 AND i.connection_id = ANY($2::bigint[])
+ORDER BY e.id
+LIMIT 1
+`
+
+type CodeItemRepositoryParams struct {
+	ItemID  int64
+	Visible []int64
+}
+
+// The repository entity with a design page that holds a visible source
+// item.
+func (q *Queries) CodeItemRepository(ctx context.Context, arg CodeItemRepositoryParams) (string, error) {
+	row := q.db.QueryRow(ctx, codeItemRepository, arg.ItemID, arg.Visible)
+	var key string
+	err := row.Scan(&key)
+	return key, err
+}
+
 const components = `-- name: Components :many
 SELECT id, entity_id, connection_id, repo, path, name, kind, files, passages, passage_set_hash, digest, digest_cites, digest_hash, catalog_key, updated_at FROM design_components WHERE entity_id = $1 AND connection_id = $2 ORDER BY path
 `
@@ -179,6 +203,36 @@ func (q *Queries) EntityByKey(ctx context.Context, key string) (EntityByKeyRow, 
 	var i EntityByKeyRow
 	err := row.Scan(&i.ID, &i.Key, &i.Type)
 	return i, err
+}
+
+const entityKeysOf = `-- name: EntityKeysOf :many
+SELECT e.id, e.key FROM entities e WHERE e.id = ANY($1::bigint[])
+`
+
+type EntityKeysOfRow struct {
+	ID  int64
+	Key string
+}
+
+// The keys of entities by ID, for the design page of a deep Ask context.
+func (q *Queries) EntityKeysOf(ctx context.Context, ids []int64) ([]EntityKeysOfRow, error) {
+	rows, err := q.db.Query(ctx, entityKeysOf, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EntityKeysOfRow
+	for rows.Next() {
+		var i EntityKeysOfRow
+		if err := rows.Scan(&i.ID, &i.Key); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const failStaleRuns = `-- name: FailStaleRuns :exec

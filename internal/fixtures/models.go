@@ -42,6 +42,8 @@ type Reply struct {
 	Body    any
 	Block   bool // Block holds the request until the client gives up.
 	Content string
+	// Pause is the wait before each piece of a streamed Content.
+	Pause time.Duration
 }
 
 // Decider answers one Decisions API question. It returns nil to use the
@@ -155,7 +157,7 @@ func (m *Models) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rep.Content != "" && path == "/v1/chat/completions" {
-			writeChat(w, body, rep.Content)
+			writeChat(w, body, rep.Content, rep.Pause)
 			return
 		}
 	}
@@ -175,7 +177,7 @@ func (m *Models) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f != nil {
 			content = f(body)
 		}
-		writeChat(w, body, content)
+		writeChat(w, body, content, 0)
 	case r.Method == http.MethodPost && path == "/v1/embeddings":
 		writeJSON(w, http.StatusOK, embedReply(body))
 	case r.Method == http.MethodPost && path == "/v1/rerank":
@@ -441,8 +443,8 @@ func EstimateTokens(s string) int {
 
 // writeChat answers a chat completion, as server-sent events when the
 // request sets stream. The stream sends the content word by word, then the
-// usage.
-func writeChat(w http.ResponseWriter, body map[string]any, content string) {
+// usage. pause is the wait before each piece.
+func writeChat(w http.ResponseWriter, body map[string]any, content string, pause time.Duration) {
 	reply := chatReply(body, content)
 	if stream, _ := body["stream"].(bool); !stream {
 		writeJSON(w, http.StatusOK, reply)
@@ -460,6 +462,7 @@ func writeChat(w http.ResponseWriter, body map[string]any, content string) {
 	}
 	model := reply["model"]
 	for _, piece := range strings.SplitAfter(content, " ") {
+		time.Sleep(pause)
 		send(map[string]any{"id": "fake-chat-1", "object": "chat.completion.chunk", "model": model,
 			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": piece}}}})
 	}

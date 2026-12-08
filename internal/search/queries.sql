@@ -24,13 +24,15 @@ LIMIT @lim;
 
 -- name: TitleTrigram :many
 -- Items whose title is like the query, also when the query is misspelled.
+-- The <% operator uses the index source_items_title_unaccent_trgm. The
+-- caller sets pg_trgm.word_similarity_threshold to TitleSimilarity.
 SELECT i.id AS item_id,
        (SELECT c.id FROM chunks c WHERE c.item_id = i.id AND c.connection_id = ANY(@visible::bigint[])
         ORDER BY c.ordinal LIMIT 1)::bigint AS chunk_id
 FROM source_items i
 JOIN connections k ON k.id = i.connection_id
 WHERE i.connection_id = ANY(@visible::bigint[])
-  AND word_similarity(lower(unaccent(@query::text)), lower(unaccent(i.title))) >= 0.4
+  AND lower(assay_unaccent(@query::text)) <% lower(assay_unaccent(i.title))
   AND (i.kind = 'code') = @code::boolean
   AND (@source_type::text = '' OR k.kind = @source_type)
   AND (@connection::bigint = 0 OR i.connection_id = @connection)
@@ -43,7 +45,7 @@ WHERE i.connection_id = ANY(@visible::bigint[])
                   JOIN entities t ON t.id = cl.subject_id
                   WHERE ev.item_id = i.id AND ev.connection_id = ANY(@visible::bigint[]) AND t.type = @entity_type))
   AND EXISTS (SELECT 1 FROM chunks c WHERE c.item_id = i.id AND c.connection_id = ANY(@visible::bigint[]))
-ORDER BY word_similarity(lower(unaccent(@query::text)), lower(unaccent(i.title))) DESC, i.id
+ORDER BY word_similarity(lower(assay_unaccent(@query::text)), lower(assay_unaccent(i.title))) DESC, i.id
 LIMIT @lim;
 
 -- name: MatchEntities :many
